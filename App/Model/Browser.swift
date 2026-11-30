@@ -171,11 +171,12 @@ final class Browser {
     /// A record of `tab` in the chain's archive. None for a private tab or
     /// one of a space that keeps nothing, none while Settings keeps the open
     /// tabs from the other devices, and none for a tab that shows a sidebar
-    /// item: the item stays.
+    /// item: the item stays. None either for a page that is no web page:
+    /// the tab keeps the last web address it had, so its loaded page says.
     private func archive(_ tab: Tab) {
         guard sync.joined, sync.sharesTabs, tab.origin == nil, !isPrivate(tab),
               let space = sync.sidebar?.spaces.first(where: { $0.id == tab.space }), !space.ephemeral,
-              ["http", "https"].contains(tab.url.scheme?.lowercased() ?? "")
+              ["http", "https"].contains((pages[tab.id]?.url ?? tab.url).scheme?.lowercased() ?? "")
         else { return }
         change { await $0.archiveClosed(id: tab.id.uuidString, space: space.id, url: tab.url.absoluteString, title: tab.title) }
     }
