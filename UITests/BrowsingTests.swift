@@ -28,8 +28,7 @@ final class BrowsingTests: XCTestCase {
         }
         // A tab an earlier test left in front: back to the start page.
         if app.buttons["More"].waitForExistence(timeout: 3) {
-            app.buttons["More"].tap()
-            app.collectionViews.buttons["New Tab"].tap()
+            tabs("New Tab")
             app.buttons.matching(identifier: "xmark").firstMatch.tap()
         }
         XCTAssertTrue(app.staticTexts["Wikipedia"].waitForExistence(timeout: 15))
@@ -73,12 +72,12 @@ final class BrowsingTests: XCTestCase {
     func testAVisitedPageIsInHistoryAndOffered() {
         app.open(URL(string: "https://www.iana.org/help/example-domains")!)
         XCTAssertTrue(app.buttons["iana.org"].waitForExistence(timeout: 30))
-        app.buttons["More"].tap()
-        app.collectionViews.buttons["History"].tap()
+        history()
         XCTAssertTrue(app.staticTexts["Example Domains"].waitForExistence(timeout: 10))
-        app.buttons["Done"].tap()
-        app.buttons["More"].tap()
-        app.collectionViews.buttons["Close Tab"].tap()
+        // The history's "Done", then the sidebar's sheet under it.
+        app.navigationBars["History"].buttons["Done"].tap()
+        app.buttons["Done"].firstMatch.tap()
+        tabs("Close Tab")
 
         app.textFields["Search or enter address"].tap()
         app.typeText("iana")
@@ -97,13 +96,13 @@ final class BrowsingTests: XCTestCase {
         let blocked = app.webViews.staticTexts["The ad was blocked"]
         // A first start downloads and compiles the lists meanwhile.
         for _ in 0..<12 where !blocked.waitForExistence(timeout: 10) {
-            menu("Reload")
+            app.buttons["reload"].tap()
         }
         XCTAssertTrue(blocked.exists)
 
-        menu("Block Ads")
+        site("Allow Ads Here")
         XCTAssertTrue(app.webViews.staticTexts["The ad loaded"].waitForExistence(timeout: 10))
-        menu("Block Ads")
+        site("Block Ads Here")
         XCTAssertTrue(blocked.waitForExistence(timeout: 10))
     }
 
@@ -148,10 +147,12 @@ final class BrowsingTests: XCTestCase {
         app.typeText("\(server)/demo/ads#\(token)\n")
         XCTAssertTrue(app.webViews.staticTexts["Content blocking"].waitForExistence(timeout: 30))
 
-        menu("History")
+        history()
         app.searchFields.firstMatch.tap()
         app.typeText(token)
-        XCTAssertFalse(app.collectionViews.staticTexts["Content blocking"].waitForExistence(timeout: 3))
+        // Nothing found: the tab's own row is in the sidebar under the sheet.
+        let nothing = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'No Results'")).firstMatch
+        XCTAssertTrue(nothing.waitForExistence(timeout: 5))
 
         app.terminate()
         app.launch()
@@ -160,8 +161,23 @@ final class BrowsingTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No tabs open in this space. Type an address below, or pick a page above."].exists)
     }
 
-    private func menu(_ item: String) {
-        app.buttons["More"].tap()
-        app.collectionViews.buttons[item].tap()
+    /// Pick `item` in the site's menu, at the start of the address.
+    private func site(_ item: String) {
+        app.buttons["Site Settings"].tap()
+        app.collectionViews.buttons[item].firstMatch.tap()
+    }
+
+    /// Hold the button for the tabs and pick `item`.
+    private func tabs(_ item: String) {
+        app.buttons["Tabs"].press(forDuration: 1)
+        app.collectionViews.buttons[item].firstMatch.tap()
+    }
+
+    /// The history, from the library in the sidebar's sheet over the page.
+    private func history() {
+        app.buttons["Tabs"].tap()
+        XCTAssertTrue(app.buttons["Library"].waitForExistence(timeout: 5))
+        app.buttons["Library"].firstMatch.tap()
+        app.collectionViews.buttons["History"].tap()
     }
 }

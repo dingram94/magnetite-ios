@@ -27,9 +27,11 @@ final class StoreScreenshots: XCTestCase {
         keep(pad ? "1-sidebar-beside-the-page" : "1-page")
 
         app.buttons["More"].tap()
-        XCTAssertTrue(app.collectionViews.buttons["Find on Page"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.collectionViews.buttons["New Tab"].waitForExistence(timeout: 5))
         keep(pad ? "2-page-menu" : "3-page-menu")
-        app.collectionViews.buttons["Reload"].tap()
+        dismissMenu()
+        XCTAssertTrue(app.collectionViews.buttons["New Tab"].waitForNonExistence(timeout: 5))
+        app.buttons["reload"].tap()
         sleep(6)
 
         // On a phone the library is in the sidebar's sheet over the page.

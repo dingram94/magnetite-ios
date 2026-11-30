@@ -38,7 +38,7 @@ THE PAGE FIRST
 On an iPhone the page fills the screen, with one floating bar at the bottom.
 It steps aside while you read and comes back with a tap. On an iPad the bar
 sits above the page, beside the sidebar. Find on page, text size and the
-desktop site are in the page's menu.
+desktop site are in the site's menu, at the start of the address.
 
 SPACES, SWIPED THROUGH
 The start page is your sidebar: each space with its favorites, pinned tabs
