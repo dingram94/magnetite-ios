@@ -1,9 +1,10 @@
 import XCTest
 
-/// Changing the chain's sidebar from the phone: the change shows at once,
-/// marked as waiting, and the mark goes once a desktop made it. The demo
-/// server of magnetite-mobile-core plays that desktop (`/demo/apply`); run it
-/// on another port with `TEST_RUNNER_DEMO_SERVER=http://localhost:…`.
+/// Changing the chain's sidebar and archive from the phone: the change shows
+/// at once, marked as waiting, and the mark goes once the phone wrote it.
+/// The demo server of magnetite-mobile-core plays a desktop (`/demo/apply`
+/// makes what is left for one); run it on another port with
+/// `TEST_RUNNER_DEMO_SERVER=http://localhost:…`.
 final class EditingTests: XCTestCase {
     /// The demo chain's sync code (32 zero bytes).
     private let words = Array(repeating: "abandon", count: 23).joined(separator: " ") + " art"
@@ -57,6 +58,28 @@ final class EditingTests: XCTestCase {
         XCTAssertFalse(waiting.exists)
         XCTAssertTrue(app.staticTexts["Wiki"].exists)
         XCTAssertTrue(app.staticTexts["Example Domain"].exists)
+
+        // A favorite removed here goes to the chain's archive, and a tap
+        // there brings it back as a tab and takes it out of the archive.
+        app.staticTexts["Wiki"].firstMatch.press(forDuration: 1.2)
+        app.buttons["Remove from Favorites"].tap()
+        XCTAssertTrue(app.staticTexts["Wiki"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(waiting.waitForNonExistence(timeout: 10))
+        openArchive()
+        let archived = app.staticTexts["Wiki"]
+        XCTAssertTrue(archived.waitForExistence(timeout: 5))
+        archived.tap()
+        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 30))
+        app.buttons["Tabs"].tap()
+        XCTAssertTrue(waiting.waitForNonExistence(timeout: 10))
+        openArchive()
+        XCTAssertTrue(app.staticTexts["No Archived Tabs"].waitForExistence(timeout: 5), "still in the archive")
+    }
+
+    private func openArchive() {
+        app.buttons["Library"].firstMatch.tap()
+        app.buttons["Archive"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Archive"].waitForExistence(timeout: 5))
     }
 
     private func syncNow() {
