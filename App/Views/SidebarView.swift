@@ -59,7 +59,7 @@ struct SidebarView: View {
                 .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("Your computer makes the change when it syncs.")
+            Text("Your other devices show the change when they sync.")
         }
     }
 
@@ -191,6 +191,7 @@ private struct SpacePage: View {
     private func list(_ open: [Tab]) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 26) {
+                if sync.joined, let error = sync.lastError { failure(error) }
                 if space.id == Browser.privateSpace.id {
                     privateNote
                 } else if !sync.joined {
@@ -241,6 +242,7 @@ private struct SpacePage: View {
                     Button("Rename Space…", systemImage: "pencil") {
                         naming = Naming(id: space.id, title: space.title)
                     }
+                    .menuIcons()
                 }
             }
             Spacer(minLength: 0)
@@ -305,6 +307,7 @@ private struct SpacePage: View {
                         Button("Remove from Favorites", systemImage: "star.slash", role: .destructive) {
                             browser.change { await $0.remove(page.id) }
                         }
+                        .tint(.red)
                     }
                 }
             }
@@ -331,6 +334,7 @@ private struct SpacePage: View {
                                     Button("Unpin", systemImage: "pin.slash", role: .destructive) {
                                         browser.change { await $0.remove(page.id) }
                                     }
+                                    .tint(.red)
                                 }
                             }
                     }
@@ -355,6 +359,7 @@ private struct SpacePage: View {
 
     private func renameButton(_ id: String, _ title: String) -> some View {
         Button("Rename…", systemImage: "pencil") { naming = Naming(id: id, title: title) }
+            .menuIcons()
     }
 
     private func here(_ tabs: [Tab]) -> some View {
@@ -365,6 +370,7 @@ private struct SpacePage: View {
                 } close: {
                     withAnimation { browser.close(tab) }
                 }
+                .contextMenu { menu(of: tab) }
             }
             if tabs.isEmpty {
                 Text("No tabs open in this space. Type an address below, or pick a page above.")
@@ -385,6 +391,57 @@ private struct SpacePage: View {
                 .frame(width: 32, height: 24, alignment: .trailing)
                 .contentShape(.rect)
         }
+    }
+
+    /// The last sync failed: what went wrong; a tap shows the settings,
+    /// where it can be tried again.
+    private func failure(_ error: String) -> some View {
+        Button(action: settings) {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Could Not Sync").font(.subheadline.weight(.semibold))
+                    Text(error).font(.caption).foregroundStyle(.secondary)
+                }
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.red)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.red.opacity(0.1), in: .rect(cornerRadius: 16))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// What a tab's row offers when held.
+    private func menu(of tab: Tab) -> some View {
+        Group { items(of: tab) }.menuIcons()
+    }
+
+    @ViewBuilder private func items(of tab: Tab) -> some View {
+        let web = ["http", "https"].contains(tab.url.scheme?.lowercased() ?? "")
+        Button("Duplicate Tab", systemImage: "plus.square.on.square") { browser.duplicate(tab) }
+        MoveMenu(tab: tab)
+        Section {
+            ShareLink(item: tab.url) { Label("Share", systemImage: "square.and.arrow.up") }
+            Button("Copy Link", systemImage: "link") { UIPasteboard.general.url = tab.url }
+        }
+        if sync.joined, !browser.isPrivate(tab) {
+            Section {
+                if editable, web, !space.pinned.contains(where: { $0.item.page?.url == tab.url.absoluteString }) {
+                    Button("Pin in “\(space.title)”", systemImage: "pin") {
+                        browser.change { await $0.pin(tab.url, title: tab.title, in: space) }
+                    }
+                }
+                Button("Send to Desktop", systemImage: "laptopcomputer.and.arrow.down") {
+                    withAnimation { browser.sendToDesktop(tab) }
+                }
+            }
+        }
+        Button("Close Tab", systemImage: "xmark", role: .destructive) {
+            withAnimation { browser.close(tab) }
+        }
+        .tint(.red)
     }
 
     private func sent(_ tabs: [Tab]) -> some View {

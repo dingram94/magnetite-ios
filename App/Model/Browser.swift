@@ -212,6 +212,27 @@ final class Browser {
         return row.indices.contains(next) ? row[next] : nil
     }
 
+    /// Move `tab` to `space`. Its page loads again there, with that space's
+    /// cookies and logins; the sidebar item it was opened from stays behind.
+    func move(_ tab: Tab, to space: Space) {
+        guard let i = tabs.firstIndex(where: { $0.id == tab.id }), tabs[i].space != space.id else { return }
+        tabs[i].space = space.id
+        tabs[i].origin = nil
+        pages[tab.id] = nil
+        // The tab on screen stays on screen, in its new space.
+        if front == tab.id { spaceID = space.id }
+        save()
+        Task { await shareTabs() }
+    }
+
+    /// Open the page of `tab` once more, in a tab beside it, and show that.
+    func duplicate(_ tab: Tab) {
+        guard let i = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        let copy = Tab(space: tab.space, url: tabs[i].url, title: tabs[i].title)
+        tabs.insert(copy, at: i)
+        show(copy)
+    }
+
     /// Close `tab`. With `archived` it goes to the chain's archive, where
     /// every device can bring it back; not when it only moves elsewhere.
     func close(_ tab: Tab, archived: Bool = true) {
