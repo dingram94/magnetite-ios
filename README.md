@@ -41,6 +41,7 @@ the demo chain; start the server again before the other tests.
 `BrowsingTests.testAnAdIsBlockedUnlessTheSiteIsAllowed` downloads the filter
 lists from their publishers, so it needs the internet, as the tests that
 open Wikipedia do.
+`SheetTests` needs no demo server, only the web.
 
 To try it by hand, join `http://localhost:8787` ("Your own server") with the
 words the demo server prints. `curl -X POST localhost:8787/demo/take` plays a

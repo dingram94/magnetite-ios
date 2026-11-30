@@ -179,9 +179,18 @@ private struct SpacePage: View {
 
     var body: some View {
         let open = browser.tabs(in: space)
+        // The header stays above the list: in a sheet it is where the sheet
+        // is dragged away, and a pull on the list below only syncs.
+        VStack(spacing: 0) {
+            header
+            list(open)
+        }
+        .tint(space.tint)
+    }
+
+    private func list(_ open: [Tab]) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 26) {
-                header
                 if space.id == Browser.privateSpace.id {
                     privateNote
                 } else if !sync.joined {
@@ -201,12 +210,19 @@ private struct SpacePage: View {
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.top, 6)
+            .padding(.top, 10)
             .padding(.bottom, 24)
         }
         .scrollIndicators(.hidden)
         .refreshable { await browser.syncNow() }
-        .tint(space.tint)
+        // What scrolls away fades out below the header and above the spaces.
+        .mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 14)
+            }
+        }
     }
 
     private var header: some View {
@@ -257,7 +273,11 @@ private struct SpacePage: View {
                     .glass(in: Circle())
             }
         }
-        .padding(.top, 8)
+        .padding(.horizontal, 18)
+        // In a sheet, clear of its grabber.
+        .padding(.top, dismissable ? 30 : 14)
+        .padding(.bottom, 10)
+        .contentShape(.rect)
     }
 
     private var favorites: some View {
