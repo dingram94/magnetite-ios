@@ -76,7 +76,8 @@ struct ArchiveView: View {
     /// here.
     private func bringBack(_ tab: Archived) {
         browser.change { await $0.restore(tab.id) }
-        if let page = tab.page { browser.open(page) }
+        // Shown as the Today tab it is again: closing it here keeps that one.
+        if let page = tab.page { browser.open(page, origin: tab.id) }
         dismiss()
     }
 
@@ -94,7 +95,7 @@ struct ArchiveView: View {
                                    description: Text("With sync on, the tabs you close on your devices show here."))
         } else {
             ContentUnavailableView("No Archived Tabs", systemImage: "archivebox",
-                                   description: Text("Tabs closed on your desktop, and pinned tabs and favorites you remove, show here."))
+                                   description: Text("Tabs closed on your devices, and pinned tabs and favorites you remove, show here."))
         }
     }
 
