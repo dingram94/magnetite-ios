@@ -169,10 +169,11 @@ final class Browser {
     }
 
     /// A record of `tab` in the chain's archive. None for a private tab or
-    /// one of a space that keeps nothing, and none for a tab that shows a
-    /// sidebar item: the item stays.
+    /// one of a space that keeps nothing, none while Settings keeps the open
+    /// tabs from the other devices, and none for a tab that shows a sidebar
+    /// item: the item stays.
     private func archive(_ tab: Tab) {
-        guard sync.joined, tab.origin == nil, !isPrivate(tab),
+        guard sync.joined, sync.sharesTabs, tab.origin == nil, !isPrivate(tab),
               let space = sync.sidebar?.spaces.first(where: { $0.id == tab.space }), !space.ephemeral,
               ["http", "https"].contains(tab.url.scheme?.lowercased() ?? "")
         else { return }
