@@ -59,8 +59,9 @@ struct SuggestionList: View {
         var link = web(board.url)
         if link == nil, let text = board.string {
             let links = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
-            let found = links?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))?.url
-            link = Address.address(in: text) ?? web(found)
+            // The first web link: one may follow an email address.
+            let found = links?.matches(in: text, range: NSRange(text.startIndex..., in: text)).lazy.compactMap { web($0.url) }.first
+            link = Address.address(in: text) ?? found
         }
         // Nothing to go to after all (or the reader said no to pasting):
         // typing goes on.

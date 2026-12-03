@@ -100,8 +100,10 @@ final class Browser {
     private func cameToFront() {
         ahead?.cancel()
         guard let tab = frontTab else { return }
-        if seen.insert(tab.id).inserted, let page = pages[tab.id], page.leavesTrace, let url = page.url,
-           ["http", "https"].contains(url.scheme ?? "") {
+        // Only an address the page committed: one still on its way is
+        // recorded as it commits (`page(for:)`), or not, if it fails.
+        if seen.insert(tab.id).inserted, let page = pages[tab.id], page.leavesTrace,
+           let url = page.view.backForwardList.currentItem?.url, ["http", "https"].contains(url.scheme ?? "") {
             history.visit(url, title: page.title)
         }
         ahead = Task { [weak self] in
@@ -387,8 +389,10 @@ final class Browser {
         for page in pages.values { page.view.reload() }
     }
 
-    /// Under memory pressure only the page on screen stays loaded.
+    /// Under memory pressure only the page on screen stays loaded, and none
+    /// loads ahead.
     private func unloadHidden() {
+        ahead?.cancel()
         pages = pages.filter { $0.key == front }
     }
 

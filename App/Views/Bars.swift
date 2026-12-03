@@ -30,6 +30,8 @@ struct PhoneBar: View {
     @State private var library: Library?
     /// The swipe along the bar, through the tabs.
     @State private var swipe = BarSwipe()
+    /// A new tab's second try to take the keyboard (`type`).
+    @State private var retry: Task<Void, Never>?
 
     /// The height the bar keeps clear at the page's bottom edge.
     static let height: CGFloat = 60
@@ -41,7 +43,7 @@ struct PhoneBar: View {
             // While typing: what the text could mean, just above the field.
             if editing {
                 SuggestionList(text: text, maxHeight: room, copied: copied) {
-                    editing = false
+                    stopTyping()
                     text = ""
                 }
             }
@@ -67,7 +69,7 @@ struct PhoneBar: View {
         // in place, so that the address field can take the keyboard.
         .opacity(aside ? 0 : 1)
         .allowsHitTesting(!aside)
-        .background { HardwareKeys(page: page, editing: $editing) { library = $0 } }
+        .background { HardwareKeys(page: page, editing: $editing, cancel: stopTyping) { library = $0 } }
         .sheet(item: $library) { $0.view }
         // A page picked while typing ends the typing.
         .onChange(of: browser.front) { _, now in
@@ -100,10 +102,17 @@ struct PhoneBar: View {
     /// then.
     private func type() {
         editing = true
-        Task {
+        retry?.cancel()
+        retry = Task {
             try? await Task.sleep(for: .milliseconds(450))
-            if browser.front == nil { editing = true }
+            if !Task.isCancelled, browser.front == nil { editing = true }
         }
+    }
+
+    /// The reader is done typing: no second try takes the keyboard back.
+    private func stopTyping() {
+        retry?.cancel()
+        editing = false
     }
 
     /// How far the bar moves up to sit on the keyboard.
@@ -133,7 +142,7 @@ struct PhoneBar: View {
                 }
                 SwipedAddress(page: page, text: $text, editing: $editing, swipe: swipe)
                 if editing {
-                    RoundButton("Cancel", systemImage: "xmark") { editing = false }
+                    RoundButton("Cancel", systemImage: "xmark") { stopTyping() }
                 } else if let page {
                     PageMenu(page: page)
                     TabsButton { sidebarShown = true }
@@ -266,11 +275,21 @@ struct Swiped: ViewModifier {
                 }
                 // The next one takes the whole room, then is the address.
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                let from = browser.frontTab
                 withAnimation(.smooth(duration: 0.25)) {
                     pull(across < 0 ? -swipe.way : swipe.way)
                 } completion: {
                     pull(0)
-                    if let tab { browser.show(tab) } else { browser.newTab() }
+                    // Meanwhile another device may have taken one of the
+                    // two tabs: then the one in front stays.
+                    guard browser.front == from?.id else { return }
+                    if let tab {
+                        if let tab = browser.tabs.first(where: { $0.id == tab.id }) { browser.show(tab) }
+                    } else {
+                        // In the space of the tab swiped from, not the one
+                        // the sidebar shows: past a private tab, a private one.
+                        browser.newTab(in: from.flatMap { from in browser.spaces.first { $0.id == from.space } })
+                    }
                 }
             }
     }
@@ -407,7 +426,7 @@ struct TopBar: View {
         }
         .animation(.smooth(duration: 0.3), value: browser.downloads.recent)
         .zIndex(1)
-        .background { HardwareKeys(page: page, editing: $editing) { library = $0 } }
+        .background { HardwareKeys(page: page, editing: $editing, cancel: { editing = false }) { library = $0 } }
         .sheet(item: $library) { $0.view }
         // A page picked in the sidebar while typing ends the typing; New Tab
         // (no page in front) keeps it.
@@ -729,6 +748,8 @@ private struct HardwareKeys: View {
     @Environment(Browser.self) private var browser
     let page: WebPage?
     var editing: FocusState<Bool>.Binding
+    /// Ends the typing (Escape).
+    let cancel: () -> Void
     let show: (Library) -> Void
 
     var body: some View {
@@ -766,7 +787,7 @@ private struct HardwareKeys: View {
                 Button("Find on Page") { page.findOnPage() }
                     .keyboardShortcut("f", modifiers: .command)
                 if editing.wrappedValue {
-                    Button("Cancel") { editing.wrappedValue = false }
+                    Button("Cancel", action: cancel)
                         .keyboardShortcut(.cancelAction)
                 } else {
                     Button("Back") { page.view.goBack() }

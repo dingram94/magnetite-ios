@@ -97,8 +97,11 @@ final class BarTests: XCTestCase {
         XCTAssertTrue(back.wait(for: \.isEnabled, toEqual: true, timeout: 30))
 
         back.press(forDuration: 1)
-        let before = app.collectionViews.buttons.containing(NSPredicate(format: "label CONTAINS 'iana.org'")).firstMatch
+        // The one page before, by its place: whether a row's second line
+        // (the site) reaches tests differs between iOS versions.
+        let before = app.collectionViews.buttons.firstMatch
         XCTAssertTrue(before.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.collectionViews.buttons.count, 1)
         before.tap()
         XCTAssertTrue(back.wait(for: \.isEnabled, toEqual: false, timeout: 30))
         // Now there is a page to go forward to, and a button for it.

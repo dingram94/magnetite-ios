@@ -25,6 +25,8 @@ struct RootView: View {
             if width == .regular { wide } else { narrow }
         }
         .onChange(of: sync.sidebar) { browser.settle() }
+        // A swipe cut short by the other layout leaves no page aside.
+        .onChange(of: width) { slide = 0 }
         .onChange(of: overDarkPage, initial: true) { statusBar.overDarkPage = overDarkPage }
         .tint(browser.space.tint)
     }
