@@ -210,11 +210,27 @@ final class Browser {
         return row.indices.contains(next) ? row[next] : nil
     }
 
-    func close(_ tab: Tab) {
+    /// Close `tab`. With `archived` it goes to the chain's archive, where
+    /// every device can bring it back; not when it only moves elsewhere.
+    func close(_ tab: Tab, archived: Bool = true) {
+        if archived { archive(tab) }
         tabs.removeAll { $0.id == tab.id }
         pages[tab.id] = nil
         if front == tab.id { front = nil }
         save()
+    }
+
+    /// A record of `tab` in the chain's archive. None for a private tab or
+    /// one of a space that keeps nothing, none while Settings keeps the open
+    /// tabs from the other devices, and none for a tab that shows a sidebar
+    /// item: the item stays. None either for a page that is no web page:
+    /// the tab keeps the last web address it had, so its loaded page says.
+    private func archive(_ tab: Tab) {
+        guard sync.joined, sync.sharesTabs, tab.origin == nil, !isPrivate(tab),
+              let space = sync.sidebar?.spaces.first(where: { $0.id == tab.space }), !space.ephemeral,
+              ["http", "https"].contains((pages[tab.id]?.url ?? tab.url).scheme?.lowercased() ?? "")
+        else { return }
+        change { await $0.archiveClosed(id: tab.id.uuidString, space: space.id, url: tab.url.absoluteString, title: tab.title) }
     }
 
     func closeAll(in space: Space) {
@@ -234,7 +250,7 @@ final class Browser {
     /// Hand `tab` to the desktop: it closes here and waits in `sent` until a
     /// desktop opened it.
     func sendToDesktop(_ tab: Tab) {
-        close(tab)
+        close(tab, archived: false)
         sent.insert(tab, at: 0)
         save()
         Task { await shareTabs() }
@@ -281,7 +297,7 @@ final class Browser {
         for _ in 0..<2 {
             let taken = Set(await sync.exchange(sync.sharesTabs ? listed() : listed(sentOnly: true)))
             if taken.isEmpty { return }
-            for tab in tabs where taken.contains(tab.id.uuidString) { close(tab) }
+            for tab in tabs where taken.contains(tab.id.uuidString) { close(tab, archived: false) }
             sent.removeAll { taken.contains($0.id.uuidString) }
             save()
         }

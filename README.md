@@ -41,7 +41,8 @@ the demo chain; start the server again before the other tests.
 `BrowsingTests.testAnAdIsBlockedUnlessTheSiteIsAllowed` downloads the filter
 lists from their publishers, so it needs the internet, as the tests that
 open Wikipedia do. `BarTests` (a phone's bar: the swipe along it, its
-buttons held, the site's menu) needs no demo server, only the internet.
+buttons held, the site's menu) and `SheetTests` need no demo server, only
+the internet.
 
 To try it by hand, join `http://localhost:8787` ("Your own server") with the
 words the demo server prints. `curl -X POST localhost:8787/demo/take` plays a
