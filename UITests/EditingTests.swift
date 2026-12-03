@@ -74,6 +74,17 @@ final class EditingTests: XCTestCase {
         XCTAssertTrue(waiting.waitForNonExistence(timeout: 10))
         openArchive()
         XCTAssertTrue(app.staticTexts["No Archived Tabs"].waitForExistence(timeout: 5), "still in the archive")
+
+        // A tab closed here goes to the archive too, for the other devices
+        // to bring back.
+        app.navigationBars["Archive"].buttons["Done"].tap()
+        app.open(URL(string: "\(server)/demo/ads")!)
+        XCTAssertTrue(app.webViews.staticTexts["Content blocking"].waitForExistence(timeout: 30))
+        app.buttons["Tabs"].tap()
+        // The newest tab is the first of those open here.
+        app.buttons["Close"].firstMatch.tap()
+        openArchive()
+        XCTAssertTrue(app.staticTexts["Content blocking"].waitForExistence(timeout: 5))
     }
 
     private func openArchive() {

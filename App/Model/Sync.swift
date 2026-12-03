@@ -169,6 +169,14 @@ final class Sync {
         }
     }
 
+    /// A tab closed here goes to the chain's archive.
+    func archiveClosed(id: String, space: String, url: String, title: String) async {
+        await change {
+            _ = try MagnetiteCore.archiveClosed(dir: $0, space: space, id: id, url: url, title: title)
+            return cached(dir: $0)
+        }
+    }
+
     /// Show the sidebar and archive as the core keeps them now.
     private func show() {
         if let kept = cached(dir: dir) { sidebar = kept }
@@ -233,6 +241,10 @@ enum MagnetiteCore {
 
     static func forgetArchived(dir: String, item: String) throws -> [Archived] {
         try Magnetite.forgetArchived(dir: dir, item: item)
+    }
+
+    static func archiveClosed(dir: String, space: String, id: String, url: String, title: String) throws -> [Archived] {
+        try Magnetite.archiveClosed(dir: dir, space: space, id: id, url: url, title: title)
     }
 
     static func exchange(server: String, secret: String, device: Device, tabs: [DeviceTab], dir: String) throws -> [String] {
