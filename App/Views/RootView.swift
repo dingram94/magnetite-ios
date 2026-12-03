@@ -15,12 +15,18 @@ struct RootView: View {
     @State private var columnShown = true
     /// Narrow: the downloads, from the card over the bar.
     @State private var downloadsShown = false
+    /// Narrow: how far a swipe along the bar has gone towards the next tab
+    /// (`PhoneBar`), and the width of the page.
+    @State private var slide: CGFloat = 0
+    @State private var pageWidth: CGFloat = 0
 
     var body: some View {
         Group {
             if width == .regular { wide } else { narrow }
         }
         .onChange(of: sync.sidebar) { browser.settle() }
+        // A swipe cut short by the other layout leaves no page aside.
+        .onChange(of: width) { slide = 0 }
         .onChange(of: overDarkPage, initial: true) { statusBar.overDarkPage = overDarkPage }
         .tint(browser.space.tint)
     }
@@ -35,11 +41,24 @@ struct RootView: View {
     private var page: WebPage? { browser.frontTab.map(browser.page(for:)) }
 
     private var narrow: some View {
+        // The tab beside the one in front, while a swipe along the bar
+        // brings it in; past the newest tab the start page comes, for a new one.
+        let beside = slide == 0 ? nil : browser.neighbour(newer: slide < 0)
+        let start = browser.frontTab == nil || (slide < 0 && beside == nil)
+        // From one page to the next, with a gap between them.
+        let step = pageWidth + 16
         // A ZStack, not a Group: a Group would give each of its views a bar
         // of its own, and switching between page and start page would lose
-        // what the bar holds (the keyboard, the text typed).
-        ZStack {
-            if let tab = browser.frontTab, let page {
+        // what the bar holds (the keyboard, the text typed). And the pages
+        // by their tabs: the one that slid in stays the same view once it
+        // is the one in front.
+        return ZStack {
+            if start {
+                SidebarView()
+                    .offset(x: browser.frontTab == nil ? 0 : (slide + 1) * step)
+            }
+            ForEach([browser.frontTab, beside].compactMap { $0 }) { tab in
+                let page = browser.page(for: tab)
                 PageView(page: page)
                     .id(tab.id)
                     // Under the bar, which keeps the end of the page clear,
@@ -48,10 +67,10 @@ struct RootView: View {
                     .onAppear { page.keepClear(bottom: PhoneBar.height) }
                     // What is above the page: its top colour.
                     .background((page.topColor.map(Color.init(uiColor:)) ?? Color(.systemBackground)).ignoresSafeArea())
-            } else {
-                SidebarView()
+                    .offset(x: (tab.id == browser.front ? slide : slide + (slide < 0 ? 1 : -1)) * step)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // The download card sits above the bar, not in it: the bar
             // measures itself to rise onto the keyboard, which then simply
@@ -59,7 +78,7 @@ struct RootView: View {
             VStack(spacing: 0) {
                 DownloadCard { downloadsShown = true }
                     .padding(.horizontal, 14)
-                PhoneBar(page: page, sidebarShown: $sheetShown)
+                PhoneBar(page: page, sidebarShown: $sheetShown, slide: $slide)
             }
             .animation(.smooth(duration: 0.3), value: browser.downloads.recent)
         }
@@ -74,7 +93,12 @@ struct RootView: View {
     }
 
     private var wide: some View {
-        HStack(spacing: 0) {
+        // As on a narrow screen: the tab beside the one in front comes in
+        // with a swipe along the address, within the page's own column.
+        let beside = slide == 0 ? nil : browser.neighbour(newer: slide < 0)
+        let start = browser.frontTab == nil || (slide < 0 && beside == nil)
+        let step = pageWidth + 16
+        return HStack(spacing: 0) {
             if columnShown {
                 SidebarView()
                     .frame(width: 320)
@@ -82,13 +106,22 @@ struct RootView: View {
                 Divider().ignoresSafeArea()
             }
             VStack(spacing: 0) {
-                TopBar(page: page, sidebarShown: $columnShown)
-                if let tab = browser.frontTab, let page {
-                    PageView(page: page).id(tab.id)
-                } else {
-                    ContentUnavailableView("No Tab Open", systemImage: "square.on.square.dashed",
-                                           description: Text("Pick a page from the sidebar, or type an address above."))
+                TopBar(page: page, sidebarShown: $columnShown, slide: $slide)
+                ZStack {
+                    if start {
+                        ContentUnavailableView("No Tab Open", systemImage: "square.on.square.dashed",
+                                               description: Text("Pick a page from the sidebar, or type an address above."))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .offset(x: browser.frontTab == nil ? 0 : (slide + 1) * step)
+                    }
+                    ForEach([browser.frontTab, beside].compactMap { $0 }) { tab in
+                        PageView(page: browser.page(for: tab))
+                            .id(tab.id)
+                            .offset(x: (tab.id == browser.front ? slide : slide + (slide < 0 ? 1 : -1)) * step)
+                    }
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
+                .clipped()
             }
         }
         .animation(.default, value: columnShown)

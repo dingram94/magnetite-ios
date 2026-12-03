@@ -30,7 +30,9 @@ final class Browser {
     /// Tabs sent to the desktop that no desktop has opened yet.
     private(set) var sent: [Tab] = []
     /// The tab on screen; none: the sidebar is the start page.
-    private(set) var front: Tab.ID?
+    private(set) var front: Tab.ID? {
+        didSet { if front != oldValue { cameToFront() } }
+    }
     private(set) var spaceID: String
 
     /// The pages loaded right now, by tab. A tab without one loads when shown.
@@ -38,6 +40,10 @@ final class Browser {
     /// Data stores of private profiles: they live as long as the app runs.
     @ObservationIgnored private var privateStores: [String: WKWebsiteDataStore] = [:]
     @ObservationIgnored private var memoryWarning: NSObjectProtocol?
+    /// The tabs that were on screen since the app started. A page loaded
+    /// ahead of its turn (`loadAhead`) is no visit before its tab is one.
+    @ObservationIgnored private var seen: Set<Tab.ID> = []
+    @ObservationIgnored private var ahead: Task<Void, Never>?
 
     /// The space of a device that is in no chain.
     static let home = Space(id: "home", title: "Home", icon: "home", accent: nil, profileId: "home",
@@ -68,6 +74,7 @@ final class Browser {
         front = saved?.front
         spaceID = saved?.space ?? Self.home.id
         settle()
+        cameToFront()
         memoryWarning = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -85,6 +92,29 @@ final class Browser {
     var frontTab: Tab? { tabs.first { $0.id == front } }
 
     func tabs(in space: Space) -> [Tab] { tabs.filter { $0.space == space.id } }
+
+    /// A tab is on screen. If its page was loaded ahead, this is its visit;
+    /// and the pages of the tabs beside it load now, a moment later, so a
+    /// swipe along the bar brings in a page and not an empty one. They stay
+    /// loaded as any page does: until memory runs short (`unloadHidden`).
+    private func cameToFront() {
+        ahead?.cancel()
+        guard let tab = frontTab else { return }
+        // Only an address the page committed: one still on its way is
+        // recorded as it commits (`page(for:)`), or not, if it fails.
+        if seen.insert(tab.id).inserted, let page = pages[tab.id], page.leavesTrace,
+           let url = page.view.backForwardList.currentItem?.url, ["http", "https"].contains(url.scheme ?? "") {
+            history.visit(url, title: page.title)
+        }
+        ahead = Task { [weak self] in
+            // The page in front first.
+            try? await Task.sleep(for: .seconds(1))
+            guard let self, !Task.isCancelled, front == tab.id else { return }
+            for beside in [neighbour(newer: true), neighbour(newer: false)].compactMap({ $0 }) {
+                _ = page(for: beside)
+            }
+        }
+    }
 
     func show(space: Space) {
         spaceID = space.id
@@ -156,6 +186,30 @@ final class Browser {
     func showSidebar() {
         front = nil
         save()
+    }
+
+    /// How often a new tab was asked for. The bar on screen watches it and
+    /// takes the keyboard for the address.
+    private(set) var newTabs = 0
+
+    /// A new tab: the start page of `space` (the one in front), typing an
+    /// address. The tab itself opens with the address.
+    func newTab(in space: Space? = nil) {
+        if let space { spaceID = space.id }
+        front = nil
+        newTabs += 1
+        save()
+    }
+
+    /// The tab beside the one in front, among those of its space: the one
+    /// opened after it (`newer`) or before it. None at that end of the row.
+    func neighbour(newer: Bool) -> Tab? {
+        guard let tab = frontTab else { return nil }
+        // Newest first, as the sidebar lists them.
+        let row = tabs.filter { $0.space == tab.space }
+        guard let i = row.firstIndex(of: tab) else { return nil }
+        let next = newer ? i - 1 : i + 1
+        return row.indices.contains(next) ? row[next] : nil
     }
 
     /// Close `tab`. With `archived` it goes to the chain's archive, where
@@ -284,8 +338,13 @@ final class Browser {
         }
         // Private spaces leave no history, as on the desktop.
         if !space.ephemeral {
-            page.visited = { [history] in history.visit($0, title: $1) }
-            page.named = { [history] in history.name($0, title: $1) }
+            // Not for a page loaded ahead, until its tab was on screen.
+            page.visited = { [weak self] in
+                if let self, seen.contains(id) { history.visit($0, title: $1) }
+            }
+            page.named = { [weak self] in
+                if let self, seen.contains(id) { history.name($0, title: $1) }
+            }
         }
         pages[id] = page
         return page
@@ -330,8 +389,10 @@ final class Browser {
         for page in pages.values { page.view.reload() }
     }
 
-    /// Under memory pressure only the page on screen stays loaded.
+    /// Under memory pressure only the page on screen stays loaded, and none
+    /// loads ahead.
     private func unloadHidden() {
+        ahead?.cancel()
         pages = pages.filter { $0.key == front }
     }
 

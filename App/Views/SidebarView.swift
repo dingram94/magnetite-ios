@@ -379,6 +379,11 @@ private struct SpacePage: View {
                 }
                 .font(.footnote.weight(.medium))
             }
+            Button("New Tab", systemImage: "plus") { browser.newTab(in: space) }
+                .labelStyle(.iconOnly)
+                .font(.body.weight(.medium))
+                .frame(width: 32, height: 24, alignment: .trailing)
+                .contentShape(.rect)
         }
     }
 
