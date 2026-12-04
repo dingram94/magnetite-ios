@@ -184,6 +184,25 @@ final class Sync {
         await change { try MagnetiteCore.moveFavorite(dir: $0, item: item, before: before) }
     }
 
+    /// A new folder named `title`, last in the pinned tree of `space`, or
+    /// last in its folder `parent`.
+    func newFolder(named title: String, in space: String, parent: String?) async {
+        await change { try MagnetiteCore.newFolder(dir: $0, space: space, title: title, parent: parent) }
+    }
+
+    /// Put pinned tab or folder `item` into folder `folder` of its space
+    /// (none: the top of the pinned tree), before `before` there; last
+    /// without one.
+    func movePinned(_ item: String, into folder: String?, before: String?) async {
+        await change { try MagnetiteCore.movePinned(dir: $0, item: item, folder: folder, before: before) }
+    }
+
+    /// Remove folder `folder` of a pinned tree; what is in it stays where
+    /// the folder was.
+    func removeFolder(_ folder: String) async {
+        await change { try MagnetiteCore.removeFolder(dir: $0, folder: folder) }
+    }
+
     /// Save `url` as a bookmark of `space`, first of its bookmarks.
     func addBookmark(_ url: URL, title: String, in space: Space) async {
         await change { try MagnetiteCore.addBookmark(dir: $0, space: space.id, url: url.absoluteString, title: title) }
@@ -317,6 +336,18 @@ enum MagnetiteCore {
 
     static func moveFavorite(dir: String, item: String, before: String?) throws -> Sidebar? {
         try Magnetite.moveFavorite(dir: dir, item: item, before: before)
+    }
+
+    static func newFolder(dir: String, space: String, title: String, parent: String?) throws -> Sidebar? {
+        try Magnetite.newFolder(dir: dir, space: space, title: title, parent: parent)
+    }
+
+    static func movePinned(dir: String, item: String, folder: String?, before: String?) throws -> Sidebar? {
+        try Magnetite.movePinned(dir: dir, item: item, folder: folder, before: before)
+    }
+
+    static func removeFolder(dir: String, folder: String) throws -> Sidebar? {
+        try Magnetite.removeFolder(dir: dir, folder: folder)
     }
 
     static func addBookmark(dir: String, space: String, url: String, title: String) throws -> Sidebar? {

@@ -2,7 +2,8 @@ import SwiftUI
 
 /// A place in the settings: one of their pages.
 enum SettingsPlace: Hashable {
-    case general, links, search, blocking, spaces, space(String), favorites, bookmarks, sync, privacy, about
+    case general, tabs, links, search, blocking, spaces, space(String), pinned(String), favorites, bookmarks, sync,
+         privacy, websiteData, about
 }
 
 /// The settings, as the system's own are laid out: a field to search them,
@@ -68,6 +69,7 @@ struct SettingsView: View {
             row(.general)
         }
         Section("Browsing") {
+            row(.tabs)
             row(.links)
             row(.search, value: Address.engines.first { $0.template == search }?.label)
             row(.blocking, value: browser.blocker.enabled ? String(localized: "On") : String(localized: "Off"))
@@ -111,6 +113,7 @@ struct SettingsView: View {
     private var entries: [Entry] {
         let fixed: [(LocalizedStringResource, SettingsPlace)] = [
             ("Default Browser", .general),
+            ("Archive Tabs After", .tabs),
             ("Remove Trackers From Links", .links), ("Copied and Shared Links", .links), ("Links From Other Apps", .links),
             ("Search Engine", .search),
             ("Block Ads and Trackers", .blocking), ("Filter Lists", .blocking), ("Sites Without Blocking", .blocking),
@@ -120,7 +123,7 @@ struct SettingsView: View {
             ("Sync Now", .sync), ("Sync Server", .sync), ("Show Tabs on Other Devices", .sync),
             ("Join a Sync Chain", .sync), ("Leave the Sync Chain", .sync),
             ("History", .privacy), ("Keep History", .privacy), ("Clear Website Data", .privacy),
-            ("Cookies and Logins", .privacy),
+            ("Cookies and Logins", .websiteData), ("Website Data", .websiteData),
             ("Version", .about), ("About Magnetite", .about),
         ]
         var all = fixed
@@ -128,6 +131,11 @@ struct SettingsView: View {
             .map { Entry(title: String(localized: $0.0), place: $0.1) }
         if editable {
             all += (sync.sidebar?.spaces ?? []).map { Entry(title: $0.title, place: .space($0.id)) }
+            // Of the space in front.
+            if browser.space.id != Browser.privateSpace.id {
+                all += [Entry(title: String(localized: "Pinned Tabs"), place: .pinned(browser.space.id)),
+                        Entry(title: String(localized: "New Folder"), place: .pinned(browser.space.id))]
+            }
         }
         return all
     }
@@ -154,15 +162,18 @@ struct SettingsView: View {
     @ViewBuilder private func page(_ place: SettingsPlace) -> some View {
         switch place {
         case .general: GeneralSettings()
+        case .tabs: TabSettings()
         case .links: LinkSettings()
         case .search: SearchSettings()
         case .blocking: Form { BlockingSection() }.navigationTitle(Self.title(of: place))
         case .spaces: SpacesSettings()
         case let .space(id): SpaceSettings(id: id)
+        case let .pinned(id): PinnedSettings(id: id)
         case .favorites: FavoritesSettings()
         case .bookmarks: BookmarksSettings()
         case .sync: SyncSettings()
         case .privacy: PrivacySettings()
+        case .websiteData: WebsiteDataSettings()
         case .about: AboutSettings()
         }
     }
@@ -170,14 +181,17 @@ struct SettingsView: View {
     static func title(of place: SettingsPlace) -> String {
         switch place {
         case .general: String(localized: "General")
+        case .tabs: String(localized: "Tabs")
         case .links: String(localized: "Links")
         case .search: String(localized: "Search")
         case .blocking: String(localized: "Content Blocking")
         case .spaces, .space: String(localized: "Spaces")
+        case .pinned: String(localized: "Pinned Tabs")
         case .favorites: String(localized: "Favorites")
         case .bookmarks: String(localized: "Bookmarks")
         case .sync: String(localized: "Sync")
         case .privacy: String(localized: "Data and Privacy")
+        case .websiteData: String(localized: "Website Data")
         case .about: String(localized: "About")
         }
     }
@@ -185,14 +199,17 @@ struct SettingsView: View {
     private static func symbol(of place: SettingsPlace) -> String {
         switch place {
         case .general: "gearshape"
+        case .tabs: "square.on.square"
         case .links: "link"
         case .search: "magnifyingglass"
         case .blocking: "shield"
         case .spaces, .space: "square.on.circle"
+        case .pinned: "pin"
         case .favorites: "star"
         case .bookmarks: "bookmark"
         case .sync: "arrow.triangle.2.circlepath"
         case .privacy: "hand.raised"
+        case .websiteData: "externaldrive"
         case .about: "info.circle"
         }
     }
@@ -211,6 +228,42 @@ private struct GeneralSettings: View {
             }
         }
         .navigationTitle(SettingsView.title(of: .general))
+    }
+}
+
+/// Settings → Tabs: when a tab that is not used is tidied away.
+private struct TabSettings: View {
+    @Environment(Sync.self) private var sync
+    @AppStorage(Browser.archiveAfterKey) private var hours = Browser.archiveTimes[0]
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Archive Tabs After", selection: $hours) {
+                    ForEach(Browser.archiveTimes, id: \.self) { hours in
+                        Text(Self.time(hours)).tag(hours)
+                    }
+                }
+            } footer: {
+                if sync.joined {
+                    Text("A tab that was not on screen for this long is closed and goes to the archive, where each of your devices can bring it back. Pinned tabs, favorites and private tabs are left where they are.")
+                } else {
+                    Text("A tab that was not on screen for this long is closed and goes to the archive of your sync chain. This device is in no chain: its tabs stay open.")
+                }
+            }
+        }
+        .navigationTitle(SettingsView.title(of: .tabs))
+    }
+
+    private static func time(_ hours: Int) -> LocalizedStringKey {
+        switch hours {
+        case 0: "Never"
+        case 12: "12 Hours"
+        case 24: "A Day"
+        case 168: "A Week"
+        case 720: "A Month"
+        default: "\(hours) Hours"
+        }
     }
 }
 
@@ -262,6 +315,8 @@ private struct SpacesSettings: View {
     @Environment(Browser.self) private var browser
     @Environment(Sync.self) private var sync
     @State private var adding = false
+    /// The space asked to be deleted, until that is confirmed.
+    @State private var deleting: Space?
 
     private var spaces: [Space] { sync.sidebar?.spaces ?? [] }
 
@@ -276,19 +331,31 @@ private struct SpacesSettings: View {
                             if space.pending { Image(systemName: "clock").font(.footnote).foregroundStyle(.secondary).accessibilityLabel("Waiting to sync") }
                         }
                     }
+                    // The chain's last space stays.
+                    .deleteDisabled(spaces.count < 2)
                 }
                 .onMove(perform: move)
+                // Swiped, or by "Edit": asked first, a space takes much along.
+                .onDelete { at in deleting = at.first.map { spaces[$0] } }
             } footer: {
-                Text("Hold a space and drag it to where it should stand. Your other devices show the change when they sync.")
+                Text("“Edit” sorts and deletes the spaces; so does dragging a space that is held, and swiping one. Your other devices show the change when they sync.")
             }
         }
         .navigationTitle(SettingsView.title(of: .spaces))
         .toolbar {
+            ToolbarItem(placement: .primaryAction) { EditButton() }
             ToolbarItem(placement: .primaryAction) {
                 Button("New Space", systemImage: "plus") { adding = true }
             }
         }
         .sheet(isPresented: $adding) { NewSpaceSheet() }
+        .confirmationDialog(deleting.map { "Delete “\($0.title)”?" } ?? "",
+                            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible, presenting: deleting) { space in
+            Button("Delete Space", role: .destructive) { browser.delete(space) }
+        } message: { _ in
+            Text("Its pinned and open tabs go to the archive. Its bookmarks are deleted. This is so on all your devices.")
+        }
     }
 
     /// One space was dragged: it goes before the one that follows it now.
@@ -342,7 +409,7 @@ private struct SyncSettings: View {
                 Section {
                     Button("Join a Sync Chain…") { joinShown = true }
                 } footer: {
-                    Text("Shows the spaces, favorites and pinned tabs of Magnetite on your computer.")
+                    Text("Brings the spaces, favorites, pinned tabs and bookmarks of Magnetite on your computer to this device.")
                 }
             }
         }
@@ -378,9 +445,10 @@ private struct PrivacySettings: View {
                 Text("The pages you visit stay on this device and are never synced. Pages of private spaces are not kept.")
             }
             Section {
+                NavigationLink(value: SettingsPlace.websiteData) { Text("Website Data") }
                 Button("Clear Website Data…", role: .destructive) { clearing = true }
             } footer: {
-                Text("Cookies, logins and caches of every space on this device.")
+                Text("Cookies, logins and caches of every space on this device. “Website Data” lists the sites that keep some, to clear one of them.")
             }
         }
         .navigationTitle(SettingsView.title(of: .privacy))
@@ -402,6 +470,53 @@ private struct PrivacySettings: View {
         case 90: "Three Months"
         case 365: "A Year"
         default: "\(days) Days"
+        }
+    }
+}
+
+/// Settings → Data and Privacy → Website Data: the sites that keep
+/// something on this device, to search and to clear one by one.
+private struct WebsiteDataSettings: View {
+    @Environment(Browser.self) private var browser
+    /// None: still being read.
+    @State private var sites: [String]?
+    @State private var query = ""
+
+    var body: some View {
+        let words = query.trimmingCharacters(in: .whitespaces)
+        let shown = (sites ?? []).filter { words.isEmpty || $0.localizedCaseInsensitiveContains(words) }
+        List {
+            if sites == nil {
+                HStack { Spacer(); ProgressView(); Spacer() }
+            } else if shown.isEmpty {
+                Text(words.isEmpty ? "No site keeps anything here." : "No site of that name.")
+                    .foregroundStyle(.secondary)
+            } else {
+                Section {
+                    ForEach(shown, id: \.self) { site in
+                        HStack(spacing: 12) {
+                            SiteMark(title: site, url: "https://\(site)/", size: 30)
+                            Text(site).lineLimit(1)
+                        }
+                        .swipeActions {
+                            Button("Clear", role: .destructive) { clear(site) }
+                        }
+                    }
+                } footer: {
+                    Text("Swipe a site to clear its cookies, logins and caches, in every space. You are signed out of it then.")
+                }
+            }
+        }
+        .navigationTitle(SettingsView.title(of: .websiteData))
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Sites")
+        .task { sites = await browser.websiteData() }
+    }
+
+    private func clear(_ site: String) {
+        sites?.removeAll { $0 == site }
+        Task {
+            await browser.clearWebsiteData(of: site)
+            sites = await browser.websiteData()
         }
     }
 }

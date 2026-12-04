@@ -73,6 +73,14 @@ extension RowItem {
     var page: Page? {
         if case let .page(page) = self { page } else { nil }
     }
+
+    /// The id of the page or the folder.
+    var id: String {
+        switch self {
+        case let .folder(id, _, _, _): id
+        case let .page(page): page.id
+        }
+    }
 }
 
 extension Space {

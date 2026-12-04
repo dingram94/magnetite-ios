@@ -43,6 +43,17 @@ struct SpaceSettings: View {
             } footer: {
                 Text("Your other devices show a change when they sync.")
             }
+            Section {
+                NavigationLink(value: SettingsPlace.pinned(id)) {
+                    LabeledContent {
+                        Text("\(space.pinned.count(where: { $0.item.page != nil }))")
+                    } label: {
+                        Label("Pinned Tabs", systemImage: "pin")
+                    }
+                }
+            } footer: {
+                Text("The space's pinned tabs and their folders, to sort.")
+            }
             Section("Icon") {
                 SpaceIconGrid(chosen: space.icon, tint: space.tint ?? .accentColor) { icon in
                     browser.change { await $0.setIcon(icon, of: id) }

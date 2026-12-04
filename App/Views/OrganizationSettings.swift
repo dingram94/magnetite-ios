@@ -129,16 +129,20 @@ struct FavoritesSettings: View {
                     }
                 }
                 .onMove(perform: move)
+                .onDelete { at in
+                    for id in at.map({ favorites[$0].page.id }) { browser.change { await $0.remove(id) } }
+                }
             } footer: {
                 if favorites.isEmpty {
                     Text("No favorites yet. Add one here, or from a page's menu.")
                 } else {
-                    Text("Hold a favorite and drag it to where it should stand; swipe one to rename or remove it. A removed favorite goes to the archive. A space shows the favorites of its profile.")
+                    Text("“Edit” sorts and removes the favorites; so does dragging one that is held. Swipe one to rename or remove it. A removed favorite goes to the archive. A space shows the favorites of its profile.")
                 }
             }
         }
         .navigationTitle(SettingsView.title(of: .favorites))
         .toolbar {
+            ToolbarItem(placement: .primaryAction) { EditButton() }
             ToolbarItem(placement: .primaryAction) {
                 Button("New Favorite", systemImage: "plus") { adding = true }
                     .disabled(space == nil)
@@ -248,6 +252,207 @@ struct BookmarksSettings: View {
                 .swipeActions {
                     Button("Remove", role: .destructive) { browser.change { await $0.removeBookmark(page.id) } }
                 }
+        }
+    }
+}
+
+/// Settings → a space → Pinned Tabs: the space's pinned tree, to sort, to
+/// put into folders, and to add folders to. A pinned tab opens from the
+/// sidebar.
+struct PinnedSettings: View {
+    @Environment(Browser.self) private var browser
+    @Environment(Sync.self) private var sync
+    /// The space's id.
+    let id: String
+
+    @State private var adding = false
+    @State private var renaming: Naming?
+    @State private var name = ""
+
+    private struct Naming: Identifiable {
+        let id: String
+        let title: String
+    }
+
+    private var space: Space? { sync.sidebar?.spaces.first { $0.id == id } }
+    private var rows: [Row] { space?.pinned ?? [] }
+    private var folders: [(id: String, title: String, depth: UInt32)] { rows.folders }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(rows, id: \.item.id) { row in
+                    line(row)
+                        .padding(.leading, CGFloat(min(row.depth, 6)) * 18)
+                        .contextMenu { moveMenu(row) }
+                        // A folder that fills itself goes on a desktop only.
+                        .deleteDisabled(Self.smart(row))
+                }
+                .onMove(perform: move)
+                .onDelete { at in
+                    for row in at.map({ rows[$0] }) { remove(row) }
+                }
+                if rows.isEmpty {
+                    Text("Nothing pinned").foregroundStyle(.secondary)
+                }
+            } footer: {
+                Text("“Edit” sorts the rows, unpins tabs and deletes folders; so does dragging a row that is held, and swiping one. Dropped below a folder's name, a row goes into the folder. Holding it without dragging offers the folders to move it to. What a deleted folder held stays pinned. “+” adds a folder; a page's menu pins the page in front.")
+            }
+        }
+        .navigationTitle(space.map { "Pinned in “\($0.title)”" } ?? SettingsView.title(of: .pinned(id)))
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) { EditButton() }
+            ToolbarItem(placement: .primaryAction) {
+                Button("New Folder", systemImage: "folder.badge.plus") { adding = true }
+            }
+        }
+        .sheet(isPresented: $adding) {
+            NewFolderSheet(folders: folders) { title, parent in
+                browser.change { await $0.newFolder(named: title, in: id, parent: parent) }
+            }
+        }
+        .onChange(of: renaming?.id) { name = renaming?.title ?? "" }
+        .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { item in
+            TextField("Name", text: $name)
+            Button("Rename") {
+                let title = name.trimmingCharacters(in: .whitespaces)
+                browser.change { await $0.rename(item.id, to: title) }
+            }
+            .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    @ViewBuilder private func line(_ row: Row) -> some View {
+        switch row.item {
+        case let .folder(id, title, smart, pending):
+            HStack(spacing: 12) {
+                Image(systemName: smart ? "sparkles.rectangle.stack" : "folder")
+                    .foregroundStyle(.tint)
+                    .frame(width: 30)
+                Text(title).lineLimit(1)
+                Spacer(minLength: 8)
+                if pending { Image(systemName: "clock").font(.footnote).foregroundStyle(.secondary).accessibilityLabel("Waiting to sync") }
+            }
+            .swipeActions {
+                if !smart { Button("Delete", role: .destructive) { remove(row) } }
+                Button("Rename") { renaming = Naming(id: id, title: title) }
+            }
+        case let .page(page):
+            PageLine(page: page)
+                .swipeActions {
+                    Button("Unpin", role: .destructive) { browser.change { await $0.remove(page.id) } }
+                    Button("Rename") { renaming = Naming(id: page.id, title: page.title) }
+                }
+        }
+    }
+
+    private static func smart(_ row: Row) -> Bool {
+        if case .folder(_, _, true, _) = row.item { true } else { false }
+    }
+
+    /// Unpin a tab, or delete a folder: what it held stays where it was.
+    private func remove(_ row: Row) {
+        let id = row.item.id
+        if row.item.page != nil {
+            browser.change { await $0.remove(id) }
+        } else if !Self.smart(row) {
+            browser.change { await $0.removeFolder(id) }
+        }
+    }
+
+    /// Held: the folders the row can move to, last in each.
+    @ViewBuilder private func moveMenu(_ row: Row) -> some View {
+        let inside = Set(rows.subtree(of: row.item.id).map(\.item.id))
+        let from = rows.parent(of: row.item.id)
+        Menu("Move to", systemImage: "folder") {
+            if from != nil {
+                Button("Top Level", systemImage: "arrow.up.to.line") {
+                    browser.change { await $0.movePinned(row.item.id, into: nil, before: nil) }
+                }
+            }
+            ForEach(folders.filter { !inside.contains($0.id) && $0.id != from }, id: \.id) { folder in
+                Button(folder.title, systemImage: "folder") {
+                    browser.change { await $0.movePinned(row.item.id, into: folder.id, before: nil) }
+                }
+            }
+        }
+    }
+
+    /// One row was dragged: it goes before the row that follows it now, into
+    /// the folder that row is in. A folder takes what is inside it along.
+    private func move(from: IndexSet, to: Int) {
+        guard let at = from.first else { return }
+        let moved = rows[at].item.id
+        let taken = Set(rows.subtree(of: moved).map(\.item.id))
+        // The rows that stay, and how many of them stand before the place.
+        let rest = rows.filter { !taken.contains($0.item.id) }
+        let place = rows[..<min(to, rows.count)].count { !taken.contains($0.item.id) }
+        if place < rest.count {
+            let next = rest[place].item.id
+            let folder = rest.parent(of: next)
+            browser.change { await $0.movePinned(moved, into: folder, before: next) }
+        } else {
+            browser.change { await $0.movePinned(moved, into: nil, before: nil) }
+        }
+    }
+}
+
+/// A sheet that asks for a new folder: its name, and the folder it goes into.
+struct NewFolderSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let folders: [(id: String, title: String, depth: UInt32)]
+    let add: (String, String?) -> Void
+
+    @State private var name = ""
+    @State private var parent = ""
+    @FocusState private var typing: Bool
+
+    private var title: String { name.trimmingCharacters(in: .whitespaces) }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(spacing: 12) {
+                        Image(systemName: "folder").foregroundStyle(.tint)
+                        TextField("Name", text: $name)
+                            .focused($typing)
+                            .submitLabel(.done)
+                    }
+                } footer: {
+                    Text("It stands after what is pinned already. Your other devices show it when they sync.")
+                }
+                if !folders.isEmpty {
+                    Section("In") {
+                        Picker("In", selection: $parent) {
+                            Label("Top Level", systemImage: "pin").tag("")
+                            ForEach(folders, id: \.id) { folder in
+                                Label(folder.title, systemImage: "folder")
+                                    .padding(.leading, CGFloat(min(folder.depth, 6)) * 14)
+                                    .tag(folder.id)
+                            }
+                        }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                    }
+                }
+            }
+            .navigationTitle("New Folder")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add") {
+                        add(title, parent.isEmpty ? nil : parent)
+                        dismiss()
+                    }
+                    .disabled(title.isEmpty)
+                }
+            }
+            .onAppear { typing = true }
         }
     }
 }

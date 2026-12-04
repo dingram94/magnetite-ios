@@ -689,6 +689,14 @@ struct PageMenu: View {
                     Button("Duplicate Tab", systemImage: "plus.square.on.square") { browser.duplicate(tab) }
                 }
             }
+            // A pinned page or favorite that went elsewhere: its own page again.
+            if let tab = browser.frontTab, let home = browser.origin(of: tab, showing: page.url),
+               let url = URL(string: home.url) {
+                Section {
+                    Button("Back to “\(home.title.isEmpty ? Address.site(of: url) : home.title)”",
+                           systemImage: "arrow.uturn.backward") { browser.load(url) }
+                }
+            }
             if let url = page.url {
                 Section {
                     ShareLink(item: Links.shared(url)) { Label("Share", systemImage: "square.and.arrow.up") }
