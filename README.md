@@ -3,7 +3,8 @@
 The iPhone and iPad app of [Magnetite](https://github.com/magnetite-browser/magnetite).
 It browses with the system's web engine (WKWebView) and shows the spaces,
 favorites and pinned tabs of a sync chain, and its archive of closed tabs.
-Its changes to the sidebar (pin, favorite, new space, rename, remove) and to
+Its changes to the sidebar (pin, favorite, bookmark, new space, rename, sort,
+remove) and to
 the archive (bring a tab back, remove one for good) it writes into the chain
 itself; what it removes from the sidebar goes to the archive. It also lists
 the tabs open on it among the chain's devices, where another device can take
@@ -81,7 +82,8 @@ its preview videos (with ffmpeg).
   history, downloads), joining (by typing the 24 words or by
   scanning the QR code a computer shows beside them), and the settings: a
   list of sections to search, each a page, in the groups and by the names
-  the desktop has them under, with a page per space. On a wide
+  the desktop has them under, with a page per space, the favorites of all
+  profiles in their one order, and the bookmarks by space. On a wide
   screen (iPad) the sidebar is a column beside the page; on a narrow one it
   is the start page and a sheet.
 - `Core/`: generated, not in the repository.

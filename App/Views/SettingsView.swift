@@ -2,7 +2,7 @@ import SwiftUI
 
 /// A place in the settings: one of their pages.
 enum SettingsPlace: Hashable {
-    case general, links, search, blocking, spaces, space(String), sync, privacy, about
+    case general, links, search, blocking, spaces, space(String), favorites, bookmarks, sync, privacy, about
 }
 
 /// The settings, as the system's own are laid out: a field to search them,
@@ -38,14 +38,10 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings.done")
                 }
             }
+            // A page's own corner is for what the page adds ("+"): the
+            // settings go from their first page, or with the sheet.
             .navigationDestination(for: SettingsPlace.self) { place in
-                // Done on every page: the settings go from wherever one is.
-                page(place).toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }
-                            .accessibilityIdentifier("settings.done")
-                    }
-                }
+                page(place)
             }
         }
     }
@@ -79,6 +75,8 @@ struct SettingsView: View {
         if editable {
             Section("Organization") {
                 row(.spaces, value: "\(sync.sidebar?.spaces.count ?? 0)")
+                row(.favorites, value: "\(sync.sidebar?.favorites.count ?? 0)")
+                row(.bookmarks)
             }
         }
         Section("Services") {
@@ -117,6 +115,8 @@ struct SettingsView: View {
             ("Search Engine", .search),
             ("Block Ads and Trackers", .blocking), ("Filter Lists", .blocking), ("Sites Without Blocking", .blocking),
             ("Spaces", .spaces), ("New Space", .spaces), ("Order of the Spaces", .spaces),
+            ("Favorites", .favorites), ("New Favorite", .favorites), ("Order of the Favorites", .favorites),
+            ("Bookmarks", .bookmarks), ("New Bookmark", .bookmarks),
             ("Sync Now", .sync), ("Sync Server", .sync), ("Show Tabs on Other Devices", .sync),
             ("Join a Sync Chain", .sync), ("Leave the Sync Chain", .sync),
             ("History", .privacy), ("Keep History", .privacy), ("Clear Website Data", .privacy),
@@ -124,7 +124,7 @@ struct SettingsView: View {
             ("Version", .about), ("About Magnetite", .about),
         ]
         var all = fixed
-            .filter { editable || $0.1 != .spaces }
+            .filter { editable || ![.spaces, .favorites, .bookmarks].contains($0.1) }
             .map { Entry(title: String(localized: $0.0), place: $0.1) }
         if editable {
             all += (sync.sidebar?.spaces ?? []).map { Entry(title: $0.title, place: .space($0.id)) }
@@ -159,6 +159,8 @@ struct SettingsView: View {
         case .blocking: Form { BlockingSection() }.navigationTitle(Self.title(of: place))
         case .spaces: SpacesSettings()
         case let .space(id): SpaceSettings(id: id)
+        case .favorites: FavoritesSettings()
+        case .bookmarks: BookmarksSettings()
         case .sync: SyncSettings()
         case .privacy: PrivacySettings()
         case .about: AboutSettings()
@@ -172,6 +174,8 @@ struct SettingsView: View {
         case .search: String(localized: "Search")
         case .blocking: String(localized: "Content Blocking")
         case .spaces, .space: String(localized: "Spaces")
+        case .favorites: String(localized: "Favorites")
+        case .bookmarks: String(localized: "Bookmarks")
         case .sync: String(localized: "Sync")
         case .privacy: String(localized: "Data and Privacy")
         case .about: String(localized: "About")
@@ -185,6 +189,8 @@ struct SettingsView: View {
         case .search: "magnifyingglass"
         case .blocking: "shield"
         case .spaces, .space: "square.on.circle"
+        case .favorites: "star"
+        case .bookmarks: "bookmark"
         case .sync: "arrow.triangle.2.circlepath"
         case .privacy: "hand.raised"
         case .about: "info.circle"
@@ -256,7 +262,6 @@ private struct SpacesSettings: View {
     @Environment(Browser.self) private var browser
     @Environment(Sync.self) private var sync
     @State private var adding = false
-    @State private var name = ""
 
     private var spaces: [Space] { sync.sidebar?.spaces ?? [] }
 
@@ -268,7 +273,7 @@ private struct SpacesSettings: View {
                         HStack(spacing: 12) {
                             SpaceIcon(space: space, size: 22)
                             Text(space.title)
-                            if space.pending { Image(systemName: "clock").font(.footnote).foregroundStyle(.secondary) }
+                            if space.pending { Image(systemName: "clock").font(.footnote).foregroundStyle(.secondary).accessibilityLabel("Waiting to sync") }
                         }
                     }
                 }
@@ -276,23 +281,14 @@ private struct SpacesSettings: View {
             } footer: {
                 Text("Hold a space and drag it to where it should stand. Your other devices show the change when they sync.")
             }
-            Section {
-                Button("New Space…", systemImage: "plus") {
-                    name = ""
-                    adding = true
-                }
-            }
         }
         .navigationTitle(SettingsView.title(of: .spaces))
-        .alert("New Space", isPresented: $adding) {
-            TextField("Name", text: $name)
-            Button("Add") {
-                let title = name.trimmingCharacters(in: .whitespaces)
-                browser.change { await $0.newSpace(named: title) }
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("New Space", systemImage: "plus") { adding = true }
             }
-            .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
-            Button("Cancel", role: .cancel) {}
         }
+        .sheet(isPresented: $adding) { NewSpaceSheet() }
     }
 
     /// One space was dragged: it goes before the one that follows it now.

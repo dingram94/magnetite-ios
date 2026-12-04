@@ -42,16 +42,21 @@ final class SettingsTests: XCTestCase {
         app.buttons["Plane"].tap()
         app.buttons["Red"].tap()
         XCTAssertTrue(app.buttons["Red"].isSelected && app.buttons["Plane"].isSelected)
-        app.buttons["settings.done"].tap()
+        close()
         XCTAssertTrue(app.staticTexts["House"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.images["Waiting to sync"].waitForNonExistence(timeout: 10), "written into the chain")
 
         // The list of spaces takes a new one, and the search finds it.
         open()
         app.staticTexts["Spaces"].firstMatch.tap()
-        app.buttons["New Space…"].tap()
-        app.alerts.textFields.firstMatch.typeText("Trip")
-        app.alerts.buttons["Add"].tap()
+        // Asked for in a sheet: its name, and the icon and color it starts with.
+        app.navigationBars.buttons["New Space"].tap()
+        let new = app.textFields["Name"]
+        XCTAssertTrue(new.waitForExistence(timeout: 5))
+        new.typeText("Trip")
+        app.buttons["Compass"].tap()
+        app.buttons["Teal"].tap()
+        app.buttons["Add"].tap()
         XCTAssertTrue(app.staticTexts["Trip"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
         let search = app.searchFields.firstMatch
@@ -63,7 +68,7 @@ final class SettingsTests: XCTestCase {
         app.swipeUp()
         app.buttons["Delete Space…"].tap()
         app.buttons["Delete Space"].tap()
-        app.buttons["settings.done"].tap()
+        close()
         open()
         app.staticTexts["Spaces"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["House"].waitForExistence(timeout: 5))
@@ -81,7 +86,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(copied.waitForExistence(timeout: 5))
         XCTAssertEqual(copied.value as? String, "1")
         XCTAssertEqual(app.switches["Links From Other Apps"].value as? String, "1")
-        app.buttons["settings.done"].tap()
+        close()
 
         // A link from another app comes in without them: the demo server
         // has no page for the address with them.
@@ -105,8 +110,65 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(field.value as? String, clean)
     }
 
+    func testFavoritesAndBookmarksAreAddedRenamedAndRemoved() {
+        // A favorite by its address, named after its site.
+        open()
+        app.staticTexts["Favorites"].firstMatch.tap()
+        app.navigationBars.buttons["New Favorite"].tap()
+        // The sheet's address field, by what it shows while empty.
+        let address = app.textFields["example.com"]
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Add"].isEnabled, "no address yet")
+        address.typeText("docs.rs")
+        app.buttons["Add"].tap()
+        let added = app.staticTexts["docs.rs"].firstMatch
+        XCTAssertTrue(added.waitForExistence(timeout: 5))
+        // Swiped: renamed, then removed.
+        row("docs.rs").swipeLeft()
+        app.buttons["Rename"].tap()
+        let name = app.alerts.textFields.firstMatch
+        name.tap()
+        name.clearAndType("Docs")
+        // The keyboard moves the alert: wait for it, or the tap misses.
+        _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
+        app.alerts.buttons["Rename"].tap()
+        let renamed = app.staticTexts["Docs"].firstMatch
+        XCTAssertTrue(renamed.waitForExistence(timeout: 5))
+        row("Docs").swipeLeft()
+        app.buttons["Remove"].tap()
+        XCTAssertTrue(renamed.waitForNonExistence(timeout: 5))
+
+        // A bookmark, into the space picked in its sheet.
+        app.navigationBars.buttons.firstMatch.tap()
+        app.staticTexts["Bookmarks"].firstMatch.tap()
+        app.navigationBars.buttons["New Bookmark"].tap()
+        let page = app.textFields["example.com"]
+        XCTAssertTrue(page.waitForExistence(timeout: 5))
+        page.typeText("lib.rs")
+        app.buttons["Work"].firstMatch.tap()
+        app.buttons["Add"].tap()
+        let saved = app.staticTexts["lib.rs"].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.images["Waiting to sync"].waitForNonExistence(timeout: 10), "written into the chain")
+        row("lib.rs").swipeLeft()
+        app.buttons["Remove"].tap()
+        XCTAssertTrue(saved.waitForNonExistence(timeout: 5))
+    }
+
+    /// The whole line of a list, which is what a swipe has to cross.
+    private func row(_ text: String) -> XCUIElement {
+        app.cells.containing(.staticText, identifier: text).firstMatch
+    }
+
     private func open() {
         app.buttons["Settings"].firstMatch.tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+    }
+
+    /// "Done" is on the settings' first page: back to it from any other.
+    private func close() {
+        let done = app.buttons["settings.done"]
+        while !done.exists { app.navigationBars.buttons.firstMatch.tap() }
+        done.tap()
     }
 }
