@@ -40,6 +40,8 @@ final class WebPage: NSObject {
     /// Called when the tab was opened only for a download, which it handed
     /// on: the empty tab goes.
     @ObservationIgnored var closes: (() -> Void)?
+    /// Called when a page has loaded.
+    @ObservationIgnored var loaded: (() -> Void)?
     /// What the page downloads is listed for the next start too; not for a
     /// private space's page.
     @ObservationIgnored var leavesTrace = true
@@ -289,6 +291,7 @@ extension WebPage: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Favicons.shared.pageLoaded(in: webView)
+        loaded?()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

@@ -6,9 +6,7 @@ import XCTest
 /// makes what is left for one); run it on another port with
 /// `TEST_RUNNER_DEMO_SERVER=http://localhost:…`.
 final class EditingTests: XCTestCase {
-    /// The demo chain's sync code (32 zero bytes).
-    private let words = Array(repeating: "abandon", count: 23).joined(separator: " ") + " art"
-    private let server = ProcessInfo.processInfo.environment["DEMO_SERVER"] ?? "http://localhost:8787"
+    private let server = XCUIApplication.demoServer
     private var app: XCUIApplication!
 
     override func setUpWithError() throws {
@@ -16,32 +14,33 @@ final class EditingTests: XCTestCase {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad)
         app = XCUIApplication()
         app.launch()
-        app.buttons["Join a Sync Chain"].firstMatch.tap()
-        app.buttons["Your own server"].tap()
-        let address = app.textFields["https://sync.example.org"]
-        address.tap()
-        address.typeText(server)
-        let code = app.textFields["24 words"]
-        code.tap()
-        code.typeText(words)
-        app.buttons["Join"].tap()
-        XCTAssertTrue(app.staticTexts["Wikipedia"].waitForExistence(timeout: 15))
+        app.joinDemoChain()
     }
 
     func testAPinAndARenameAreWrittenIntoTheChain() {
-        // Pin the page of a favorite from the page's menu.
-        app.staticTexts["Example"].firstMatch.tap()
+        // Pin the page of a favorite from the tab's sheet.
+        app.buttons["Example"].firstMatch.tap()
         XCTAssertTrue(app.webViews.staticTexts["Learn more"].waitForExistence(timeout: 30))
         app.buttons["More"].tap()
-        app.collectionViews.buttons["Pin in “Home”"].tap()
+        app.buttons["Pin"].tap()
         app.buttons["Tabs"].tap()
         // The pinned page shows at once; the mark that it waits goes as
-        // soon as the phone wrote it into the chain.
+        // soon as the phone wrote it into the chain. The tab is its card
+        // now: the tile is marked as open.
         let waiting = app.images["Waiting to sync"]
         XCTAssertTrue(waiting.waitForNonExistence(timeout: 10))
+        app.showPinned()
+        XCTAssertTrue(app.pinned("Example Domain").waitForExistence(timeout: 5))
+        // The sheet says so, and offers to take it back.
+        app.buttons["Done"].firstMatch.tap()
+        app.buttons["More"].tap()
+        XCTAssertTrue(app.buttons["Unpin"].waitForExistence(timeout: 5))
+        app.closeSheet()
+        app.buttons["Tabs"].tap()
+        app.showPinned()
 
-        // Rename a favorite by holding it.
-        app.staticTexts["Wikipedia"].firstMatch.press(forDuration: 1.2)
+        // Rename a favorite by holding it: its name heads the menu.
+        app.buttons["Wikipedia"].firstMatch.press(forDuration: 1.2)
         app.buttons["Rename…"].tap()
         let name = app.alerts.textFields.firstMatch
         name.tap()
@@ -49,7 +48,7 @@ final class EditingTests: XCTestCase {
         // The keyboard moves the alert: wait for it, or the tap misses.
         _ = app.keyboards.firstMatch.waitForExistence(timeout: 5)
         app.alerts.buttons["Rename"].tap()
-        XCTAssertTrue(app.staticTexts["Wiki"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Wiki"].waitForExistence(timeout: 5))
         XCTAssertTrue(waiting.waitForNonExistence(timeout: 10))
 
         // The phone wrote both itself: no desktop is asked to make them,
@@ -58,14 +57,14 @@ final class EditingTests: XCTestCase {
         XCTAssertEqual(demo("apply").trimmingCharacters(in: .whitespacesAndNewlines), "0", "nothing left for a desktop")
         syncNow()
         XCTAssertFalse(waiting.exists)
-        XCTAssertTrue(app.staticTexts["Wiki"].exists)
-        XCTAssertTrue(app.staticTexts["Example Domain"].exists)
+        XCTAssertTrue(app.buttons["Wiki"].exists)
+        XCTAssertTrue(app.pinned("Example Domain").exists)
 
         // A favorite removed here goes to the chain's archive, and a tap
         // there brings it back as a tab and takes it out of the archive.
-        app.staticTexts["Wiki"].firstMatch.press(forDuration: 1.2)
+        app.buttons["Wiki"].firstMatch.press(forDuration: 1.2)
         app.buttons["Remove from Favorites"].tap()
-        XCTAssertTrue(app.staticTexts["Wiki"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Wiki"].waitForNonExistence(timeout: 5))
         XCTAssertTrue(waiting.waitForNonExistence(timeout: 10))
         openArchive()
         let archived = app.staticTexts["Wiki"]
@@ -82,11 +81,36 @@ final class EditingTests: XCTestCase {
         app.navigationBars["Archive"].buttons["Done"].tap()
         app.open(URL(string: "\(server)/demo/ads")!)
         XCTAssertTrue(app.webViews.staticTexts["Content blocking"].waitForExistence(timeout: 30))
+        // The tab's sheet keeps the page in the chain in three ways and
+        // sends it to a desktop: a favorite, a bookmark (once per space),
+        // and a tab that waits for a computer.
+        app.buttons["More"].tap()
+        app.buttons["Favorite"].tap()
+        app.buttons["More"].tap()
+        app.buttons["Bookmark"].tap()
+        app.buttons["More"].tap()
+        XCTAssertTrue(app.buttons["Bookmarked"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Bookmarked"].isEnabled)
+        app.closeSheet()
         app.buttons["Tabs"].tap()
-        // The newest tab is the first of those open here.
-        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Content blocking"].firstMatch.waitForExistence(timeout: 5), "a favorite")
+        XCTAssertTrue(waiting.waitForNonExistence(timeout: 10))
+        // Its card, closed by its button: a tab closed here goes to the
+        // archive, for the other devices to bring back.
+        let card = app.card("Content blocking")
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        app.close(card)
+        XCTAssertTrue(card.waitForNonExistence(timeout: 5))
         openArchive()
         XCTAssertTrue(app.staticTexts["Content blocking"].waitForExistence(timeout: 5))
+        app.navigationBars["Archive"].buttons["Done"].tap()
+
+        // Sent to a desktop, a tab waits for one, on the space's page.
+        app.open(URL(string: "https://example.org/")!)
+        XCTAssertTrue(app.buttons["example.org"].waitForExistence(timeout: 30))
+        app.buttons["More"].tap()
+        app.buttons["Send to Desktop"].tap()
+        XCTAssertTrue(app.staticTexts["Sent to your desktop"].waitForExistence(timeout: 5))
     }
 
     private func openArchive() {

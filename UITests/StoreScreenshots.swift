@@ -5,8 +5,6 @@ import XCTest
 /// which start the demo server and collect them. The only site shown is our
 /// own: the store allows no one else's pages.
 final class StoreScreenshots: XCTestCase {
-    private let words = Array(repeating: "abandon", count: 23).joined(separator: " ") + " art"
-    private let server = ProcessInfo.processInfo.environment["DEMO_SERVER"] ?? "http://localhost:8787"
     private let pad = UIDevice.current.userInterfaceIdiom == .pad
     private var app: XCUIApplication!
 
@@ -21,16 +19,16 @@ final class StoreScreenshots: XCTestCase {
     func testStoreScreenshots() {
         if !pad { keep("2-spaces") }
 
-        app.staticTexts["Magnetite"].tap()
+        app.pinned("Magnetite").tap()
         XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 30))
         sleep(8)
         keep(pad ? "1-sidebar-beside-the-page" : "1-page")
 
         app.buttons["More"].tap()
-        XCTAssertTrue(app.collectionViews.buttons["New Tab"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Duplicate Tab"].waitForExistence(timeout: 5))
         keep(pad ? "2-page-menu" : "3-page-menu")
         dismissMenu()
-        XCTAssertTrue(app.collectionViews.buttons["New Tab"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Duplicate Tab"].waitForNonExistence(timeout: 5))
         app.buttons["reload"].tap()
         sleep(6)
 
@@ -49,12 +47,12 @@ final class StoreScreenshots: XCTestCase {
         app.buttons["Done"].firstMatch.tap()
 
         if !pad {
-            app.buttons["Private"].firstMatch.tap()
+            app.space("Private").tap()
             XCTAssertTrue(app.staticTexts["Private tabs"].waitForExistence(timeout: 5))
             sleep(1)
             keep("6-private")
             // Back to the page, to type over it.
-            app.buttons["Home"].firstMatch.tap()
+            app.space("Home").tap()
             app.buttons["Done"].firstMatch.tap()
         }
 
@@ -76,12 +74,12 @@ final class StoreScreenshots: XCTestCase {
         }
         let marks = URL(fileURLWithPath: path)
         // Once loaded, the page comes from the cache and its icon is known.
-        app.staticTexts["Magnetite"].tap()
+        app.pinned("Magnetite").tap()
         XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 30))
         sleep(8)
         app.buttons["More"].tap()
-        app.collectionViews.buttons["Close Tab"].tap()
-        XCTAssertTrue(app.staticTexts["Wikipedia"].waitForExistence(timeout: 5))
+        app.touchable("Close Tab").tap()
+        XCTAssertTrue(app.buttons["Wikipedia"].firstMatch.waitForExistence(timeout: 5))
         sleep(2)
 
         try Data().write(to: marks.appendingPathComponent("ready"))
@@ -114,11 +112,11 @@ final class StoreScreenshots: XCTestCase {
         dismissMenu()
 
         app.buttons["Tabs"].tap()
-        XCTAssertTrue(app.buttons["Private"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.space("Private").waitForExistence(timeout: 5))
         pause(0.6)
-        app.buttons["Private"].firstMatch.tap()
+        app.space("Private").tap()
         pause(1.2)
-        app.buttons["Home"].firstMatch.tap()
+        app.space("Home").tap()
         app.buttons["Done"].firstMatch.tap()
         pause(1.2)
     }
@@ -140,9 +138,9 @@ final class StoreScreenshots: XCTestCase {
         app.buttons["Sidebar"].tap()
         pause(1)
 
-        app.buttons["Work"].firstMatch.tap()
+        app.space("Work").tap()
         pause(1)
-        app.buttons["Home"].firstMatch.tap()
+        app.space("Home").tap()
         pause(0.8)
 
         app.buttons["More"].tap()
@@ -172,22 +170,12 @@ final class StoreScreenshots: XCTestCase {
     /// Joins the demo chain, unless an earlier test in the run did: the
     /// scripts start each from a fresh install, which shows the invitation.
     private func join() {
-        guard app.buttons["Join a Sync Chain"].waitForExistence(timeout: 3) else { return }
-        app.buttons["Join a Sync Chain"].firstMatch.tap()
-        app.buttons["Your own server"].tap()
-        let field = app.textFields["https://sync.example.org"]
-        field.tap()
-        field.typeText(server)
-        let code = app.textFields["24 words"]
-        code.tap()
-        code.typeText(words)
-        app.buttons["Join"].tap()
-        XCTAssertTrue(app.staticTexts["Wikipedia"].waitForExistence(timeout: 15))
+        app.joinDemoChain()
     }
 
-    /// A tap beside a menu closes it; the page under the tap does not get it.
+    /// The tab's sheet goes with a pull down.
     private func dismissMenu() {
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.4)).tap()
+        app.closeSheet()
     }
 
     private func pause(_ seconds: TimeInterval) {

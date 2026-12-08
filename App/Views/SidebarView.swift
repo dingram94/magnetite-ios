@@ -19,9 +19,10 @@ struct SidebarView: View {
     @State private var settingsShown = false
     @State private var library: Library?
     @State private var joinShown = false
-    /// Folders folded shut, by id, in every space. Open is the usual state.
-    @State private var folded: Set<String> = []
     @State private var newSpaceShown = false
+    @State private var spacesShown = false
+    /// A new space was asked for in the list of spaces: once that is gone.
+    @State private var wantsSpace = false
     /// What is being renamed.
     @State private var naming: Naming?
     @State private var name = ""
@@ -29,8 +30,8 @@ struct SidebarView: View {
     var body: some View {
         TabView(selection: Binding(get: { browser.space.id }, set: show)) {
             ForEach(browser.spaces, id: \.id) { space in
-                SpacePage(space: space, dismissable: dismissable, folded: $folded, naming: $naming,
-                          settings: { settingsShown = true }, show: { library = $0 },
+                SpacePage(space: space, dismissable: dismissable, naming: $naming,
+                          settings: { settingsShown = true }, spaces: { spacesShown = true }, show: { library = $0 },
                           join: { joinShown = true })
                     .tag(space.id)
             }
@@ -44,6 +45,14 @@ struct SidebarView: View {
         }
         .sheet(isPresented: $settingsShown) { SettingsView() }
         .sheet(isPresented: $newSpaceShown) { NewSpaceSheet(shows: true) }
+        .sheet(isPresented: $spacesShown) {
+            if wantsSpace {
+                wantsSpace = false
+                newSpaceShown = true
+            }
+        } content: {
+            SpacesSheet { wantsSpace = true }
+        }
         .sheet(item: $library) { $0.view }
         .sheet(isPresented: $joinShown) { JoinView() }
         // A page came to the front (a link from another app): on a wide
@@ -126,14 +135,25 @@ private struct SpaceSwitcher: View {
                 Button {
                     withAnimation(.smooth) { browser.show(space: space) }
                 } label: {
-                    SpaceIcon(space: space, size: 20)
-                        .frame(width: 40, height: 36)
+                    HStack(spacing: 6) {
+                        SpaceIcon(space: space, size: 20)
+                        // The one in front says its name.
+                        if front {
+                            Text(space.title)
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+                    .padding(.horizontal, front ? 12 : 0)
+                    .frame(minWidth: 40, minHeight: 36)
                         .background(front ? (space.tint ?? .accentColor).opacity(0.18) : .clear, in: .capsule)
                         .contentShape(.capsule)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(space.title)
                 .accessibilityAddTraits(front ? .isSelected : [])
+                .accessibilityIdentifier("space.switch")
                 .id(space.id)
             }
             if sync.joined, sync.sidebar != nil {
@@ -156,9 +176,10 @@ private struct SpacePage: View {
     @Environment(\.dismiss) private var dismiss
     let space: Space
     let dismissable: Bool
-    @Binding var folded: Set<String>
     @Binding var naming: Naming?
     let settings: () -> Void
+    /// Show the list of spaces.
+    let spaces: () -> Void
     let show: (Library) -> Void
     let join: () -> Void
 
@@ -167,15 +188,29 @@ private struct SpacePage: View {
     @State private var dragged: Dragged?
     @State private var inside = false
     @State private var hovered: String?
+    @State private var atEdge = false
+    /// The folder that takes what is carried, if it is let go now.
+    @State private var takes: String?
     /// Where the rows stand in the list, by id.
     @State private var frames: [String: CGRect] = [:]
     /// The pinned rows and the favorites as a drag has them for now.
     @State private var shownPinned: [Row]?
     @State private var shownFavorites: [String]?
     @State private var newFolderShown = false
+    /// The folder whose pages are shown, in a sheet.
+    @State private var folderShown: Naming?
+    /// The tabs of the other devices are listed, not only counted.
+    @State private var othersShown = false
+    /// The list is scrolled past what stands above the open tabs.
+    @State private var amongTabs = false
+    /// The list is scrolled past the pinned tiles, or among the tabs.
+    @State private var pinsAway = false
+    /// Where the open tabs' heading and the end of the pinned tiles stand
+    /// in the list. Kept: the list takes away what is scrolled out of view.
+    @State private var tabsStart: CGFloat?
+    @State private var pinsEnd: CGFloat?
     /// The row that is carried, as it hangs at the finger.
     @State private var lift: Lift?
-    @GestureState private var held = false
     /// The finger that carries a row, in the list's frame on screen.
     @State private var finger: CGPoint?
     /// The list's scroll view, to scroll it while a row is carried to its edge.
@@ -184,18 +219,23 @@ private struct SpacePage: View {
     @State private var landed = Date.distantPast
 
     private struct Lift {
+        /// What it looks like while carried: a pinned tile (a folder's
+        /// too), or a tab's card.
+        enum Kind { case pin, card }
+
         /// Its id as `frames` has it.
         let id: String
         let title: String
         /// None: a folder.
         let url: String?
-        /// Where the row stood when it was lifted, and where in it the finger is.
+        /// Where the row stood when it was lifted, where in it the finger
+        /// is, and where in the list the finger came down.
         let frame: CGRect
         let grab: CGSize
+        let start: CGPoint
         /// Its top left corner in the list, now.
         var at: CGPoint
-        /// A favorite's tile, which goes sideways too; else a row.
-        var tile = false
+        var kind = Kind.pin
         /// The finger went somewhere: without, a hold is no drag.
         var moved = false
         /// Let go: on its way into the place it landed at.
@@ -208,11 +248,10 @@ private struct SpacePage: View {
 
     /// A favorite, a pinned page, a folder or a tab, as the finger holds it.
     private enum Held: Equatable {
-        case favorite(Page), pinned(Page), folder(id: String, title: String, smart: Bool), tab(Tab)
+        case pinned(Page), folder(id: String, title: String, smart: Bool), tab(Tab)
 
         var dragged: Dragged {
             switch self {
-            case let .favorite(page): .favorite(page.id)
             case let .pinned(page): .pinned(page.id)
             case let .folder(id, _, _): .pinned(id)
             case let .tab(tab): .tab(tab.id)
@@ -222,7 +261,7 @@ private struct SpacePage: View {
         /// Its id as `frames` has it.
         var id: String {
             switch self {
-            case let .favorite(page), let .pinned(page): page.id
+            case let .pinned(page): page.id
             case let .folder(id, _, _): id
             case let .tab(tab): tab.id.uuidString
             }
@@ -230,7 +269,7 @@ private struct SpacePage: View {
 
         var title: String {
             switch self {
-            case let .favorite(page), let .pinned(page): page.title
+            case let .pinned(page): page.title
             case let .folder(_, title, _): title
             case let .tab(tab): tab.label
             }
@@ -239,19 +278,22 @@ private struct SpacePage: View {
         /// None: a folder.
         var url: String? {
             switch self {
-            case let .favorite(page), let .pinned(page): page.url
+            case let .pinned(page): page.url
             case .folder: nil
             case let .tab(tab): tab.url.absoluteString
             }
         }
 
-        var isFavorite: Bool {
-            if case .favorite = self { true } else { false }
+        var kind: Lift.Kind {
+            switch self {
+            case .pinned, .folder: .pin
+            case .tab: .card
+            }
         }
     }
 
     private enum Dragged: Equatable {
-        case favorite(String), pinned(String), tab(Tab.ID)
+        case pinned(String), tab(Tab.ID)
     }
 
     /// Items can be changed: the sidebar is a chain's, and one is here to
@@ -264,9 +306,13 @@ private struct SpacePage: View {
         // is dragged away, and a pull on the list below only syncs.
         VStack(spacing: 0) {
             header
+            if !space.favorites.isEmpty { favorites }
             list(open)
         }
         .tint(space.tint)
+        .sheet(item: $folderShown) { folder in
+            FolderSheet(spaceID: space.id, path: [folder.id])
+        }
         .sheet(isPresented: $newFolderShown) {
             NewFolderSheet(folders: space.pinned.folders) { title, parent in
                 browser.change { await $0.newFolder(named: title, in: space.id, parent: parent) }
@@ -276,70 +322,80 @@ private struct SpacePage: View {
 
     // MARK: Dragging
 
-    /// An item is held: it lifts, and after a moment its menu comes up
-    /// beside it, as the system's own does. Moved, the menu goes and the
-    /// item hangs at the finger, as wide and as high as it stands in the
-    /// list, while the others make room. Let go without a move, it stays
-    /// lifted with its menu.
+    /// The item at `point` of the list that can be held: a favorite, a
+    /// pinned tile or a folder of a chain's sidebar, or a tab.
+    private func item(at point: CGPoint) -> Held? {
+        guard let id = frames.first(where: { $0.value.contains(point) })?.key else { return nil }
+        if let tab = browser.tabs.first(where: { $0.id.uuidString == id }) { return .tab(tab) }
+        guard editable else { return nil }
+        switch space.pinned.first(where: { $0.item.id == id })?.item {
+        case let .page(page): return .pinned(page)
+        case let .folder(id, title, smart, _): return .folder(id: id, title: title, smart: smart)
+        case nil: return nil
+        }
+    }
+
+    /// The finger rests on the item at `point` (`Scroller`): it lifts, and
+    /// after a moment its menu comes up beside it, as the system's own
+    /// does. Moved, the menu goes and the item hangs at the finger, as wide
+    /// and as high as it stands in the list, while the others make room.
+    /// Let go without a move, it stays lifted with its menu.
     ///
     /// Not the system's menu and drag: in this list its menu takes the
-    /// finger, and a held row could not be moved up or down.
-    private func hold(_ item: Held) -> some Gesture {
-        LongPressGesture(minimumDuration: 0.3)
-            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("rows")))
-            .updating($held) { value, held, _ in
-                if case .second(true, _) = value { held = true }
+    /// finger, and a held row could not be moved up or down. And not a
+    /// gesture of the items' own: a swipe that began on one would not
+    /// scroll the list.
+    private func held(at point: CGPoint) {
+        guard let item = item(at: point), let frame = frames[item.id] else { return }
+        dragged = item.dragged
+        holding = item
+        menu = nil
+        inside = true
+        hovered = item.id
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        withAnimation(.smooth(duration: 0.15)) {
+            lift = Lift(id: item.id, title: item.title, url: item.url, frame: frame,
+                        grab: CGSize(width: point.x - frame.minX, height: point.y - frame.minY),
+                        start: point, at: frame.origin, kind: item.kind)
+        }
+        // Still held where it was, a moment later: its menu.
+        Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            if holding == item, lift?.moved == false {
+                withAnimation(.smooth(duration: 0.2)) { menu = item }
             }
-            .onChanged { value in
-                guard case let .second(true, drag) = value, let frame = frames[item.id] else { return }
-                if lift == nil || lift?.landing == true || holding != item {
-                    let at = drag?.startLocation ?? CGPoint(x: frame.midX, y: frame.midY)
-                    dragged = item.dragged
-                    holding = item
-                    menu = nil
-                    inside = true
-                    hovered = item.id
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                    withAnimation(.smooth(duration: 0.15)) {
-                        lift = Lift(id: item.id, title: item.title, url: item.url, frame: frame,
-                                    grab: CGSize(width: at.x - frame.minX, height: at.y - frame.minY),
-                                    at: frame.origin, tile: item.isFavorite)
-                    }
-                    // Still held where it was, a moment later: its menu.
-                    Task {
-                        try? await Task.sleep(for: .milliseconds(350))
-                        if holding == item, lift?.moved == false {
-                            withAnimation(.smooth(duration: 0.2)) { menu = item }
-                        }
-                    }
-                }
-                if let drag, let grab = lift?.grab {
-                    if hypot(drag.translation.width, drag.translation.height) > 8, lift?.moved == false {
-                        lift?.moved = true
-                        withAnimation(.smooth(duration: 0.15)) { menu = nil }
-                    }
-                    guard lift?.moved == true else { return }
-                    lift?.at = CGPoint(x: drag.location.x - grab.width, y: drag.location.y - grab.height)
-                    // Where the finger is on screen: the list may scroll under it.
-                    finger = CGPoint(x: drag.location.x, y: drag.location.y - (scroller.view?.contentOffset.y ?? 0))
-                    carried(to: drag.location)
-                }
-            }
+        }
+    }
+
+    /// The finger that holds an item is at `point` of the list now.
+    private func held(movedTo point: CGPoint) {
+        guard let lift, !lift.landing else { return }
+        if hypot(point.x - lift.start.x, point.y - lift.start.y) > 8, !lift.moved {
+            self.lift?.moved = true
+            withAnimation(.smooth(duration: 0.15)) { menu = nil }
+        }
+        guard self.lift?.moved == true else { return }
+        self.lift?.at = CGPoint(x: point.x - lift.grab.width, y: point.y - lift.grab.height)
+        // Where the finger is on screen: the list may scroll under it.
+        finger = CGPoint(x: point.x, y: point.y - (scroller.view?.contentOffset.y ?? 0))
+        carried(to: point)
     }
 
     /// The finger let go, or the hold was taken away.
     private func released() {
-        guard let lift else { return }
+        guard let lift, !lift.landing else { return }
         // The finger comes up over a row: that is no tap on it.
         landed = Date()
         finger = nil
         if lift.moved {
+            // Into a folder: it goes to where the folder is.
+            let into = takes.flatMap { frames[$0]?.origin }
             _ = dropped()
             holding = nil
             // It settles into the place the rows left open for it, and
             // only then is the row there itself again.
             withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                self.lift?.at = frames[lift.id]?.origin ?? lift.at
+                self.lift?.at = into ?? frames[lift.id]?.origin ?? lift.at
                 self.lift?.landing = true
             }
             Task {
@@ -388,11 +444,6 @@ private struct SpacePage: View {
             return acts
         }
         switch item {
-        case let .favorite(page):
-            return [rename(page.id, page.title),
-                    Act(title: String(localized: "Remove from Favorites"), symbol: "star.slash", destructive: true) {
-                        browser.change { await $0.remove(page.id) }
-                    }]
         case let .pinned(page):
             return [rename(page.id, page.title)] + moves(page.id)
                 + [Act(title: String(localized: "Unpin"), symbol: "pin.slash", destructive: true) {
@@ -448,13 +499,15 @@ private struct SpacePage: View {
             let below = lift.frame.maxY + 10
             let above = lift.frame.minY - 10 - height
             let up = below + height > bottom && above >= top
-            let x = min(max(lift.tile ? lift.frame.midX - width / 2 : lift.frame.minX, 0), max(across - width, 0))
+            let x = min(max(lift.frame.minX, 0), max(across - width, 0))
             Color.black.opacity(0.001)
                 .padding(-3000)
                 .onTapGesture(perform: closeMenu)
             ActionPanel(acts: acts, close: closeMenu)
                 .frame(width: width)
-                .offset(x: x, y: up ? above : below)
+                // With room neither below nor above (a card can be most of
+                // the list's height): over the item's lower part.
+                .offset(x: x, y: up ? above : min(below, max(bottom - 10 - height, top)))
                 .transition(.scale(scale: 0.85, anchor: up ? .bottom : .top).combined(with: .opacity))
         }
     }
@@ -483,30 +536,26 @@ private struct SpacePage: View {
         }
     }
 
-    /// The carried row, over the list where the finger has it.
+    /// What is carried, over the list where the finger has it: as wide as
+    /// it stood there.
     @ViewBuilder private var carriedRow: some View {
-        if let lift, lift.tile, let url = lift.url {
-            SiteMark(title: lift.title, url: url, size: 58)
-                .scaleEffect(lift.landing ? 1 : 1.08)
-                .shadow(color: .black.opacity(0.2), radius: 12, y: 4)
-                .offset(x: lift.at.x + (lift.frame.width - 58) / 2, y: lift.at.y)
-                .allowsHitTesting(false)
-                .transition(.opacity)
-        } else if let lift {
-            // As wide and as far in as the place it would land at.
-            let place = frames[lift.id] ?? lift.frame
-            Lifted(width: place.width + 16) {
-                if let url = lift.url {
-                    lifted(lift.title, url)
-                } else {
-                    Image(systemName: "folder").foregroundStyle(.tint).frame(width: 32)
-                    Text(lift.title).lineLimit(1)
+        if let lift {
+            Group {
+                switch lift.kind {
+                case .pin:
+                    PinTile(title: lift.title, url: lift.url)
+                        .frame(width: lift.frame.width)
+                case .card:
+                    if let tab = browser.tabs.first(where: { $0.id.uuidString == lift.id }) {
+                        TabCard(tab: tab, image: browser.snapshots.image(for: tab.id),
+                                front: tab.id == browser.front, pinned: isPinned(tab)) {}
+                            .frame(width: lift.frame.width, height: lift.frame.height)
+                    }
                 }
             }
-            .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
-            .scaleEffect(lift.landing ? 1 : 1.03)
-            .offset(x: place.minX - 8, y: lift.at.y - 2)
-            .animation(.smooth(duration: 0.2), value: place.minX)
+            .scaleEffect(lift.landing ? 1 : 1.05)
+            .shadow(color: .black.opacity(0.2), radius: 12, y: 4)
+            .offset(x: lift.at.x, y: lift.at.y)
             .allowsHitTesting(false)
             .transition(.opacity)
         }
@@ -524,27 +573,40 @@ private struct SpacePage: View {
         guard let dragged else { return }
         inside = true
         let id = frames.first { $0.value.contains(point) }?.key
-        guard id != hovered else { return }
+        // At a tile's left edge: before it, also where the tile is a folder
+        // that would else take what is carried.
+        let edge = id.flatMap { frames[$0] }.map { point.x < $0.minX + $0.width * 0.22 } ?? false
+        guard id != hovered || edge != atEdge else { return }
         hovered = id
-        guard let id else { return }
+        atEdge = edge
+        guard let id else {
+            takes = nil
+            return
+        }
         switch dragged {
-        case let .favorite(item):
-            var ids = shownFavorites ?? space.favorites.map(\.id)
-            guard item != id, let from = ids.firstIndex(of: item), let to = ids.firstIndex(of: id) else { return }
-            ids.insert(ids.remove(at: from), at: to)
-            shownFavorites = ids
         case let .pinned(item):
             let rows = shownPinned ?? space.pinned
             let place: (folder: String?, before: String?)?
             if id == Self.pinnedEnd {
                 place = rows.last?.item.id == item && rows.last?.depth == 0 ? nil : (nil, nil)
+            } else if edge, id != item, !rows.subtree(of: item).contains(where: { $0.item.id == id }) {
+                place = (rows.parent(of: id), id)
             } else {
                 place = rows.place(of: item, droppedOn: id)
             }
-            guard let place else { return }
+            guard let place else {
+                takes = nil
+                return
+            }
+            // Onto a folder: it takes the tile when the finger lets go. Not
+            // before: the tile would leave the others, and they would move
+            // away under the finger.
+            if place.folder == id {
+                takes = id
+                return
+            }
+            takes = nil
             withAnimation(.smooth(duration: 0.25)) {
-                // Into a folder that is folded shut: it opens, to show it.
-                if let folder = place.folder { folded.remove(folder) }
                 shownPinned = rows.moving(item, into: place.folder, before: place.before)
             }
         case let .tab(item):
@@ -561,19 +623,15 @@ private struct SpacePage: View {
             dragged = nil
             inside = false
             hovered = nil
+            takes = nil
         }
         switch dragged {
-        case let .favorite(item):
-            guard let ids = shownFavorites, let at = ids.firstIndex(of: item) else { return true }
-            // Before the favorite that follows it here; after the last one
-            // here: before the one that follows that one among all.
-            var before = ids.dropFirst(at + 1).first
-            if before == nil, at > 0 {
-                let all = (sync.sidebar?.favorites ?? []).map(\.page.id).filter { $0 != item }
-                before = all.firstIndex(of: ids[at - 1]).flatMap { all.dropFirst($0 + 1).first }
-            }
-            browser.change { await $0.moveFavorite(item, before: before) }
         case let .pinned(item):
+            if let folder = takes {
+                shownPinned = (shownPinned ?? space.pinned).moving(item, into: folder, before: nil)
+                browser.change { await $0.movePinned(item, into: folder, before: nil) }
+                break
+            }
             guard let rows = shownPinned else { return true }
             let folder = rows.parent(of: item)
             let beside = rows.children(of: folder)
@@ -587,7 +645,6 @@ private struct SpacePage: View {
         Task {
             try? await Task.sleep(for: .seconds(3))
             shownPinned = nil
-            shownFavorites = nil
         }
         return true
     }
@@ -596,89 +653,194 @@ private struct SpacePage: View {
 
     /// Everything the list shows in the order it shows it, by id.
     private func order(_ tabs: [Tab]) -> [String] {
-        favoritesShown.map(\.id) + visible(shownPinned ?? space.pinned).map { "\($0.depth) \($0.item.id)" }
-            + tabs.map(\.id.uuidString)
+(shownPinned ?? space.pinned).filter { $0.depth == 0 }.map(\.item.id) + tabs.map(\.id.uuidString)
+            + (othersShown ? space.today.map(\.id) : [])
     }
 
-    /// A page's row as it is carried: its mark, title and site.
-    @ViewBuilder private func lifted(_ title: String, _ url: String) -> some View {
-        SiteMark(title: title, url: url, size: 32)
-        VStack(alignment: .leading, spacing: 1) {
-            Text(title.isEmpty ? site(url) : title).lineLimit(1)
-            Text(site(url)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-        }
-    }
+    private static let top = "list.top"
+    private static let tabs = "list.tabs"
 
     private func list(_ open: [Tab]) -> some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 26) {
-                if sync.joined, let error = sync.lastError { failure(error) }
-                if space.id == Browser.privateSpace.id {
-                    privateNote
-                } else if !sync.joined {
-                    invitation
-                }
-                if !space.favorites.isEmpty { favorites }
-                if !space.pinned.isEmpty { pinned }
-                here(open)
-                let sent = browser.sent.filter { $0.space == space.id }
-                if !sent.isEmpty { self.sent(sent) }
-                if !space.today.isEmpty {
-                    Part("On your other devices") {
-                        ForEach(space.today, id: \.id) { page in
-                            PageRow(title: page.title, url: page.url) { browser.open(page) }
+        // What a finger resting on the list does, with the space as it is now.
+        scroller.holds = { item(at: $0) != nil }
+        scroller.began = held(at:)
+        scroller.moved = held(movedTo:)
+        scroller.ended = released
+        // Scrolled to where the open tabs begin: the list is among the
+        // tabs, their heading held at its top edge. Scrolled past the
+        // pinned tiles: they are out of view, and so is the way to them.
+        let pinsEnd = space.pinned.isEmpty ? nil : pinsEnd
+        let settle = {
+            guard let view = scroller.view else { return }
+            let offset = view.contentOffset.y + view.adjustedContentInset.top
+            let among = tabsStart.map { offset > $0 - 1 } ?? false
+            if among != amongTabs { amongTabs = among }
+            let away = among || (pinsEnd.map { offset > $0 } ?? false)
+            if away != pinsAway { pinsAway = away }
+        }
+        scroller.scrolled = { _ in settle() }
+        let sent = browser.sent.filter { $0.space == space.id }
+        return ScrollViewReader { proxy in
+            ScrollView {
+                // The open tabs last: only they grow without end, and what
+                // stood below them would be out of reach. Their heading
+                // stays in view while they scroll.
+                LazyVStack(alignment: .leading, spacing: 26, pinnedViews: [.sectionHeaders]) {
+                    Color.clear.frame(height: 0).id(Self.top)
+                        // Not a part of its own: no gap for it.
+                        .padding(.bottom, -26)
+                    if sync.joined, let error = sync.lastError { failure(error) }
+                    if space.id == Browser.privateSpace.id {
+                        privateNote
+                    } else if !sync.joined {
+                        invitation
+                    }
+                    if !space.pinned.isEmpty { pinned(open: Set(open.compactMap(\.origin))) }
+                    if !space.today.isEmpty { others }
+                    if !sent.isEmpty { self.sent(sent) }
+                    Color.clear.frame(height: 0)
+                        // Not a part of its own: no gap for it.
+                        .padding(.bottom, -26)
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("rows")).minY } action: {
+                            tabsStart = $0
                         }
+                    here(open)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 10)
+                .padding(.bottom, 24)
+                // The rows glide to where they stand now, whenever their order
+                // changes: under a carried row, and when the chain changed it.
+                .animation(.spring(response: 0.38, dampingFraction: 0.82), value: order(open))
+                .overlay(alignment: .topLeading) {
+                    ZStack(alignment: .topLeading) {
+                        // The menu above the lifted item: where it has room
+                        // neither below nor above the item, it lies over it.
+                        carriedRow
+                        heldMenu
                     }
                 }
+                .background { ScrollFinder(found: scroller) }
+                .task(id: lift != nil) {
+                    if lift != nil { await scrollAtEdges() }
+                }
+                .coordinateSpace(.named("rows"))
+                // The chain has the change: its rows are the ones to show.
+                .onChange(of: space.pinned) { shownPinned = nil }
+                .onChange(of: space.favorites) { shownFavorites = nil }
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 10)
-            .padding(.bottom, 24)
-            // The rows glide to where they stand now, whenever their order
-            // changes: under a carried row, and when the chain changed it.
-            .animation(.spring(response: 0.38, dampingFraction: 0.82), value: order(open))
-            .overlay(alignment: .topLeading) {
-                ZStack(alignment: .topLeading) {
-                    // Under the lifted item, so that stays what it is.
-                    heldMenu
-                    carriedRow
+            .scrollIndicators(.hidden)
+            .refreshable { await browser.syncNow() }
+            // What scrolls away fades out below the header and above the spaces.
+            .mask {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 14)
                 }
             }
-            .background { ScrollFinder(found: scroller) }
-            .task(id: lift != nil) {
-                if lift != nil { await scrollAtEdges() }
+            // Among the tabs: the way back up to what is pinned.
+            .overlay(alignment: .top) {
+                if pinsAway, lift == nil, !space.pinned.isEmpty || !space.today.isEmpty {
+                    Button {
+                        withAnimation(.smooth) { proxy.scrollTo(Self.top, anchor: .top) }
+                    } label: {
+                        Label(space.pinned.isEmpty ? "Other Devices" : "Pinned", systemImage: "chevron.up")
+                            .font(.footnote.weight(.medium))
+                            .padding(.horizontal, 12)
+                            .frame(height: 32)
+                            .glass(in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("list.up")
+                    .padding(.top, 52)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                }
             }
-            .coordinateSpace(.named("rows"))
-            // The finger let go, or the hold was taken away: the row lands.
-            .onChange(of: held) { _, now in
-                if !now { released() }
+            .animation(.smooth(duration: 0.2), value: amongTabs)
+            .animation(.smooth(duration: 0.2), value: pinsAway)
+            .onChange(of: tabsStart) { settle() }
+            .onChange(of: pinsEnd) { settle() }
+            // Over a page (the Tabs button): at the open tabs, the one on
+            // screen in view. As the start page: from the top.
+            .task {
+                guard dismissable, space.id == browser.space.id, !open.isEmpty else { return }
+                let front = browser.front.flatMap { id in open.firstIndex { $0.id == id } }
+                // Twice: the first time the list has not measured what
+                // stands above the tabs, and lands beside them.
+                for _ in 0..<2 {
+                    if let front, front >= 4 {
+                        proxy.scrollTo(open[front].id, anchor: .center)
+                    } else {
+                        proxy.scrollTo(Self.tabs, anchor: .top)
+                    }
+                    try? await Task.sleep(for: .milliseconds(80))
+                }
             }
-            // The chain has the change: its rows are the ones to show.
-            .onChange(of: space.pinned) { shownPinned = nil }
-            .onChange(of: space.favorites) { shownFavorites = nil }
         }
-        .scrollIndicators(.hidden)
-        .refreshable { await browser.syncNow() }
-        // What scrolls away fades out below the header and above the spaces.
-        .mask {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 14)
-                Color.black
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 14)
+    }
+
+    /// The tabs of the other devices: how many, and listed at a tap. They
+    /// stand above the open tabs, which may be many.
+    private var others: some View {
+        VStack(spacing: 0) {
+            Button {
+                withAnimation(.smooth(duration: 0.25)) { othersShown.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "laptopcomputer.and.iphone")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                    Text("On Your Other Devices")
+                        .font(.subheadline)
+                    Text(verbatim: "\(space.today.count)")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(othersShown ? 90 : 0))
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 44)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            if othersShown {
+                ForEach(space.today, id: \.id) { page in
+                    Divider().padding(.leading, 44)
+                    PageRow(title: page.title, url: page.url) { browser.open(page) }
+                        .padding(.horizontal, 8)
+                }
             }
         }
+        .background(Color.tile, in: .rect(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.quaternary))
+        .shadow(color: .black.opacity(0.04), radius: 3, y: 1)
     }
 
     private var header: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 10) {
-                SpaceIcon(space: space, size: 26)
-                Text(space.title)
-                    .font(.title.weight(.bold))
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-                if space.pending { Waiting() }
+            // The space's name: a tap lists the spaces by name.
+            Button(action: spaces) {
+                HStack(spacing: 10) {
+                    SpaceIcon(space: space, size: 26)
+                    Text(space.title)
+                        .font(.title.weight(.bold))
+                        .lineLimit(1)
+                        .accessibilityAddTraits(.isHeader)
+                    Image(systemName: "chevron.down")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(.tertiary)
+                    if space.pending { Waiting() }
+                }
+                .contentShape(.rect)
             }
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows all spaces")
+            .accessibilityIdentifier("space.title")
             Spacer(minLength: 0)
             // Bookmarks, history and downloads, as the desktop's library
             // button has them.
@@ -724,64 +886,127 @@ private struct SpacePage: View {
         return ids.compactMap { known[$0] }
     }
 
+    /// The favorites, in one row that stays above the list: their marks,
+    /// more of them a swipe along the row away. Held, one says its name and
+    /// what can be done with it; carried onto another, it takes its place.
     private var favorites: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 16) {
-            ForEach(favoritesShown, id: \.id) { page in
-                Button {
-                    // The finger that let a favorite go did not tap it.
-                    guard lift == nil, Date().timeIntervalSince(landed) > 0.4 else { return }
-                    browser.open(page)
-                } label: {
-                    VStack(spacing: 7) {
-                        SiteMark(title: page.title, url: page.url, size: 58)
+        ScrollView(.horizontal) {
+            HStack(spacing: 10) {
+                ForEach(favoritesShown, id: \.id) { page in
+                    let name = page.title.isEmpty ? site(page.url) : page.title
+                    Button {
+                        browser.open(page)
+                    } label: {
+                        SiteMark(title: page.title, url: page.url, size: 48)
                             .overlay(alignment: .topTrailing) {
-                                if page.pending { Waiting().offset(x: 6, y: -6) }
+                                if page.pending { Waiting().offset(x: 5, y: -5) }
                             }
-                        Text(page.title.isEmpty ? site(page.url) : page.title)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
                     }
-                    .frame(maxWidth: .infinity)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(name)
+                    .contextMenu {
+                        Section(name) {
+                            if editable {
+                                Button("Rename…", systemImage: "pencil") {
+                                    naming = Naming(id: page.id, title: page.title)
+                                }
+                                Button("Remove from Favorites", systemImage: "star.slash", role: .destructive) {
+                                    browser.change { await $0.remove(page.id) }
+                                }
+                            }
+                        }
+                    }
+                    .draggable(page.id)
+                    .dropDestination(for: String.self) { ids, _ in
+                        guard editable, let item = ids.first else { return false }
+                        return moveFavorite(item, onto: page.id)
+                    }
                 }
-                .buttonStyle(.plain)
-                .opacity(lift?.id == page.id ? 0.3 : 1)
-                .modifier(tracked(page.id))
-                .simultaneousGesture(hold(.favorite(page)), including: editable ? .all : .subviews)
             }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 6)
+            .animation(.spring(response: 0.38, dampingFraction: 0.82), value: favoritesShown.map(\.id))
         }
+        .scrollIndicators(.hidden)
     }
 
-    private var pinned: some View {
-        Part("Pinned") {
-            ForEach(visible(shownPinned ?? space.pinned), id: \.item.id) { row in
-                Group {
+    /// Favorite `item` was dropped on `target`: it takes that place, and
+    /// the chain is told. False: nothing to move.
+    private func moveFavorite(_ item: String, onto target: String) -> Bool {
+        var ids = space.favorites.map(\.id)
+        guard item != target, let from = ids.firstIndex(of: item), let to = ids.firstIndex(of: target) else { return false }
+        ids.insert(ids.remove(at: from), at: to)
+        shownFavorites = ids
+        // Before the favorite that follows it here; after the last one
+        // here: before the one that follows that one among all.
+        var before = ids.dropFirst(to + 1).first
+        if before == nil, to > 0 {
+            let all = (sync.sidebar?.favorites ?? []).map(\.page.id).filter { $0 != item }
+            before = all.firstIndex(of: ids[to - 1]).flatMap { all.dropFirst($0 + 1).first }
+        }
+        browser.change { await $0.moveFavorite(item, before: before) }
+        // The row shown gives way to the chain's once it has the change, or
+        // after a moment if it took none.
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            shownFavorites = nil
+        }
+        return true
+    }
+
+    /// What is pinned at the top of the tree, as tiles two beside each
+    /// other: a page, or a folder with the marks of what it holds; a tap
+    /// shows that in a sheet (`FolderSheet`), as a phone's home screen and
+    /// other browsers' tab groups open. A page that is open here is marked:
+    /// its card is among the open tabs. Carried onto a folder, a tile goes
+    /// into it.
+    private func pinned(open: Set<String>) -> some View {
+        let rows = shownPinned ?? space.pinned
+        return Part("Pinned") {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
+                ForEach(rows.filter { $0.depth == 0 }, id: \.item.id) { row in
                     switch row.item {
                     case let .folder(id, title, smart, pending):
-                        FolderRow(title: title, smart: smart, open: !folded.contains(id), pending: pending) {
-                            guard lift == nil, Date().timeIntervalSince(landed) > 0.4 else { return }
-                            withAnimation(.smooth(duration: 0.25)) { folded.formSymmetricDifference([id]) }
-                        }
-                        .opacity(lift?.id == id ? 0.3 : 1)
-                        .modifier(tracked(id))
-                        .simultaneousGesture(hold(.folder(id: id, title: title, smart: smart)),
-                                             including: editable ? .all : .subviews)
+                        PinTile(title: title, url: nil, smart: smart, pending: pending,
+                                holds: rows.subtree(of: id).compactMap(\.item.page),
+                                // What is carried over it would go into it.
+                                taking: takes == id)
+                            .contentShape(.rect)
+                            .onTapGesture {
+                                guard lift == nil, Date().timeIntervalSince(landed) > 0.4 else { return }
+                                folderShown = Naming(id: id, title: title)
+                            }
+                            .accessibilityElement()
+                            .accessibilityLabel(title)
+                            .accessibilityValue("\(rows.subtree(of: id).compactMap(\.item.page).count) pages")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityIdentifier("pinned.folder")
+                            .opacity(lift?.id == id ? 0.3 : 1)
+                            .modifier(tracked(id))
                     case let .page(page):
-                        PageRow(title: page.title, url: page.url, pending: page.pending) {
-                            browser.open(page)
-                        }
-                        .opacity(lift?.id == page.id ? 0.3 : 1)
-                        .modifier(tracked(page.id))
-                        .simultaneousGesture(hold(.pinned(page)), including: editable ? .all : .subviews)
+                        PinTile(title: page.title, url: page.url, open: open.contains(page.id), pending: page.pending)
+                            .contentShape(.rect)
+                            .onTapGesture {
+                                guard lift == nil, Date().timeIntervalSince(landed) > 0.4 else { return }
+                                browser.open(page)
+                            }
+                            .accessibilityElement()
+                            .accessibilityLabel(page.title.isEmpty ? site(page.url) : page.title)
+                            .accessibilityAddTraits(open.contains(page.id) ? [.isButton, .isSelected] : .isButton)
+                            .accessibilityIdentifier("pinned.page")
+                            .opacity(lift?.id == page.id ? 0.3 : 1)
+                            .modifier(tracked(page.id))
                     }
                 }
-                .padding(.leading, CGFloat(min(row.depth, 6)) * 20)
             }
-            // Below the last row: to the end of the tree, out of any folder.
+            // Below the last tile: to the end of the tree, out of any folder.
             Color.clear
                 .frame(height: 10)
                 .contentShape(.rect)
                 .modifier(tracked(Self.pinnedEnd))
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("rows")).minY } action: {
+                    pinsEnd = $0
+                }
         } trailing: {
             if editable {
                 Button("New Folder", systemImage: "folder.badge.plus") { newFolderShown = true }
@@ -793,49 +1018,64 @@ private struct SpacePage: View {
         }
     }
 
-    /// The rows without those inside a folder that is folded shut.
-    private func visible(_ rows: [Row]) -> [Row] {
-        var shut: UInt32?
-        return rows.filter { row in
-            if let depth = shut {
-                if row.depth > depth { return false }
-                shut = nil
-            }
-            if case let .folder(id, _, _, _) = row.item, folded.contains(id) { shut = row.depth }
-            return true
-        }
+    /// Whether `tab` shows a pinned page of this space.
+    private func isPinned(_ tab: Tab) -> Bool {
+        guard let origin = tab.origin else { return false }
+        return space.pinned.contains { $0.item.id == origin }
     }
 
+    /// The tabs open here as cards: a picture of the page, its name below.
+    /// Their heading says how many, and stays in view above them.
     private func here(_ tabs: [Tab]) -> some View {
-        Part("Open here") {
-            ForEach(tabs) { tab in
-                PageRow(title: tab.label, url: tab.url.absoluteString, marked: tab.id == browser.front) {
-                    browser.show(tab)
-                } close: {
-                    withAnimation { browser.close(tab) }
+        Section {
+            Group {
+                if tabs.isEmpty {
+                    Text("No tabs open in this space. Type an address below, or pick a page above.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 4)
+                } else {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 16) {
+                        ForEach(tabs) { tab in
+                            TabCard(tab: tab, image: browser.snapshots.image(for: tab.id),
+                                    front: tab.id == browser.front, pinned: isPinned(tab)) {
+                                // The finger that let a card go did not tap it.
+                                guard lift == nil, Date().timeIntervalSince(landed) > 0.4 else { return }
+                                browser.show(tab)
+                            } close: {
+                                withAnimation { browser.close(tab) }
+                            }
+                            // The carried card is this one, a little larger: nothing
+                            // of it stays behind to show beside it.
+                            .opacity(lift?.id == tab.id.uuidString ? 0 : 1)
+                            .modifier(tracked(tab.id.uuidString))
+                            .id(tab.id)
+                        }
+                    }
                 }
-                .opacity(lift?.id == tab.id.uuidString ? 0.3 : 1)
-                .modifier(tracked(tab.id.uuidString))
-                .simultaneousGesture(hold(.tab(tab)))
             }
-            if tabs.isEmpty {
-                Text("No tabs open in this space. Type an address below, or pick a page above.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 4)
-            }
-        } trailing: {
-            if tabs.count > 1 {
-                Button("Close All", role: .destructive) {
-                    withAnimation { browser.closeAll(in: space) }
+            // Right below its heading, not a part's gap away.
+            .padding(.top, -20)
+        } header: {
+            PartHeading(title: "Open here", count: tabs.isEmpty ? nil : tabs.count) {
+                if tabs.count > 1 {
+                    Button("Close All", role: .destructive) {
+                        withAnimation { browser.closeAll(in: space) }
+                    }
+                    .font(.footnote.weight(.medium))
                 }
-                .font(.footnote.weight(.medium))
+                Button("New Tab", systemImage: "plus") { browser.newTab(in: space) }
+                    .labelStyle(.iconOnly)
+                    .font(.body.weight(.medium))
+                    .frame(width: 32, height: 24, alignment: .trailing)
+                    .contentShape(.rect)
             }
-            Button("New Tab", systemImage: "plus") { browser.newTab(in: space) }
-                .labelStyle(.iconOnly)
-                .font(.body.weight(.medium))
-                .frame(width: 32, height: 24, alignment: .trailing)
-                .contentShape(.rect)
+            .padding(.vertical, 8)
+            .padding(.horizontal, 18)
+            // A ground of its own only while it is held over the cards.
+            .background(.bar.opacity(amongTabs ? 1 : 0))
+            .padding(.horizontal, -18)
+            .id(Self.tabs)
         }
     }
 
@@ -906,9 +1146,65 @@ private struct SpacePage: View {
     }
 }
 
-/// Holds the scroll view a list is in.
-@MainActor private final class Scroller {
-    weak var view: UIScrollView?
+/// Holds the scroll view a list is in, and tells when a finger rests on
+/// it: the list's items are held and moved through this, so a swipe that
+/// begins on one scrolls the list as anywhere else.
+@MainActor private final class Scroller: NSObject, UIGestureRecognizerDelegate {
+    weak var view: UIScrollView? {
+        didSet { if view !== oldValue { attach() } }
+    }
+
+    /// Whether something that can be held is at this point of the list.
+    var holds: (CGPoint) -> Bool = { _ in false }
+    /// A finger rested at this point; then where it is; then it let go.
+    var began: (CGPoint) -> Void = { _ in }
+    var moved: (CGPoint) -> Void = { _ in }
+    var ended: () -> Void = {}
+    /// How far down the list is scrolled, whenever that changes.
+    var scrolled: (CGFloat) -> Void = { _ in }
+    private var press: UILongPressGestureRecognizer?
+    private var watching: NSKeyValueObservation?
+
+    private func attach() {
+        if let press { press.view?.removeGestureRecognizer(press) }
+        let press = UILongPressGestureRecognizer(target: self, action: #selector(pressed))
+        press.minimumPressDuration = 0.3
+        press.delegate = self
+        view?.addGestureRecognizer(press)
+        self.press = press
+        watching = view?.observe(\.contentOffset) { [weak self] view, _ in
+            MainActor.assumeIsolated { self?.scrolled(view.contentOffset.y + view.adjustedContentInset.top) }
+        }
+    }
+
+    func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        holds(recognizer.location(in: view))
+    }
+
+    @objc private func pressed(_ press: UILongPressGestureRecognizer) {
+        // In the list's own measure: it moves with what scrolls.
+        let point = press.location(in: view)
+        switch press.state {
+        case .began:
+            // What is carried goes where the finger goes: neither the list
+            // nor the spaces' pages around it scroll under it.
+            var above: UIView? = view
+            while let view = above {
+                if let pan = (view as? UIScrollView)?.panGestureRecognizer, pan.isEnabled {
+                    pan.isEnabled = false
+                    pan.isEnabled = true
+                }
+                above = view.superview
+            }
+            began(point)
+        case .changed:
+            moved(point)
+        case .ended, .cancelled, .failed:
+            ended()
+        default:
+            break
+        }
+    }
 }
 
 /// Finds the scroll view around it: SwiftUI's own cannot be told to scroll
@@ -937,21 +1233,317 @@ private struct ScrollFinder: UIViewRepresentable {
     }
 }
 
-/// A row while it is carried: as wide as it stands in the list, on a
-/// ground of its own.
-private struct Lifted<Content: View>: View {
-    let width: CGFloat
-    @ViewBuilder let content: Content
+/// A pinned page or a folder as a tile: its mark and its name. A page
+/// that is `open` has a tab here. A folder shows the marks of the first
+/// pages it `holds` and how many there are; `taking`: what is carried
+/// over it would go into it. `pending`: a change no desktop made yet.
+private struct PinTile: View {
+    let title: String
+    /// None: a folder.
+    let url: String?
+    var smart = false
+    var open = false
+    var pending = false
+    var holds: [Page] = []
+    var taking = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            content
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        HStack(spacing: 8) {
+            if let url {
+                SiteMark(title: title, url: url, size: 28)
+            } else if smart || holds.isEmpty {
+                Image(systemName: smart ? "sparkles.rectangle.stack" : "folder")
+                    .foregroundStyle(.tint)
+                    .frame(width: 28, height: 28)
+            } else {
+                // The first four pages inside, two by two.
+                VStack(spacing: 2) {
+                    ForEach(0..<2, id: \.self) { line in
+                        HStack(spacing: 2) {
+                            ForEach(0..<2, id: \.self) { column in
+                                let at = line * 2 + column
+                                if at < holds.count {
+                                    SiteMark(title: holds[at].title, url: holds[at].url, size: 11)
+                                } else {
+                                    Color.clear.frame(width: 11, height: 11)
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(width: 28, height: 28)
+                .background(.tint.opacity(0.14), in: .rect(cornerRadius: 8))
+            }
+            Text(title.isEmpty ? site(url ?? "") : title)
+                .font(.subheadline)
+                .lineLimit(1)
+            if pending { Waiting() }
             Spacer(minLength: 0)
+            if url == nil, !holds.isEmpty {
+                Text(verbatim: "\(holds.count)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
-        .padding(.vertical, 8)
         .padding(.horizontal, 8)
-        .frame(width: width)
-        .background(Color(.secondarySystemBackground), in: .rect(cornerRadius: 14))
+        .frame(height: 44)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(taking ? AnyShapeStyle(.tint.opacity(0.16)) : AnyShapeStyle(Color.tile), in: shape)
+        .overlay(shape.strokeBorder(.quaternary))
+        .shadow(color: .black.opacity(0.04), radius: 3, y: 1)
+        // A page that is open here, and a folder about to take what is
+        // carried: in the space's colour.
+        .overlay(shape.strokeBorder(.tint, lineWidth: taking ? 2 : 1.5).opacity((url != nil && open) || taking ? 1 : 0))
+        .scaleEffect(taking ? 1.04 : 1)
+        .animation(.smooth(duration: 0.15), value: taking)
+    }
+}
+
+/// What a pinned folder holds, in a sheet over the space's page: its pages
+/// and folders as tiles. A folder inside shows in the same sheet, with the
+/// way back above its name. Held, a tile offers what can be done with it.
+private struct FolderSheet: View {
+    @Environment(Browser.self) private var browser
+    @Environment(Sync.self) private var sync
+    @Environment(\.dismiss) private var dismiss
+    let spaceID: String
+    /// The folders gone into, by id: the last one is shown.
+    @State var path: [String]
+    @State private var naming: Naming?
+    @State private var name = ""
+
+    private var space: Space? { browser.spaces.first { $0.id == spaceID } }
+    private var editable: Bool { sync.joined && sync.sidebar != nil }
+
+    var body: some View {
+        let rows = space?.pinned ?? []
+        Group {
+            if let id = path.last, let row = rows.first(where: { $0.item.id == id }),
+               case let .folder(_, title, smart, _) = row.item {
+                let inside = rows.subtree(of: id).dropFirst().filter { $0.depth == row.depth + 1 }
+                VStack(alignment: .leading, spacing: 14) {
+                    if path.count > 1, let above = rows.first(where: { $0.item.id == path[path.count - 2] }),
+                       case let .folder(_, parent, _, _) = above.item {
+                        Button {
+                            withAnimation(.smooth(duration: 0.2)) { _ = path.removeLast() }
+                        } label: {
+                            Label(parent, systemImage: "chevron.left").font(.subheadline)
+                        }
+                    }
+                    HStack(spacing: 10) {
+                        Image(systemName: smart ? "sparkles.rectangle.stack" : "folder")
+                            .foregroundStyle(.tint)
+                        Text(title)
+                            .font(.title3.weight(.bold))
+                            .lineLimit(1)
+                            .accessibilityAddTraits(.isHeader)
+                        Text(verbatim: "\(inside.count)")
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                        if editable {
+                            Menu {
+                                Button("Rename…", systemImage: "pencil") { naming = Naming(id: id, title: title) }
+                                moves(id, in: rows)
+                                if !smart {
+                                    // What a deleted folder holds stays pinned, where the folder was.
+                                    Button("Delete Folder", systemImage: "trash", role: .destructive) {
+                                        browser.change { await $0.removeFolder(id) }
+                                    }
+                                }
+                            } label: {
+                                Label("More", systemImage: "ellipsis")
+                                    .labelStyle(.iconOnly)
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 36, height: 36)
+                                    .background(Color.tile, in: .circle)
+                                    .overlay(Circle().strokeBorder(.quaternary))
+                            }
+                        }
+                    }
+                    if inside.isEmpty {
+                        Text(smart ? "This folder fills itself on the desktop."
+                            : "Nothing in this folder yet. Hold a pinned page and move it onto the folder.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    ScrollView {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
+                            ForEach(inside, id: \.item.id) { row in
+                                tile(row, in: rows)
+                            }
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 28)
+            } else {
+                // The folder is gone (deleted here, or on another device).
+                Color.clear.onAppear {
+                    if path.count > 1 { path.removeLast() } else { dismiss() }
+                }
+            }
+        }
+        .tint(space?.tint)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        // Its own ground: the page behind would show through its tiles.
+        .presentationBackground(Color(.systemGroupedBackground))
+        .onChange(of: naming?.id) { name = naming?.title ?? "" }
+        .alert("Rename", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }),
+               presenting: naming) { item in
+            TextField("Name", text: $name)
+            Button("Rename") {
+                let title = name.trimmingCharacters(in: .whitespaces)
+                browser.change { await $0.rename(item.id, to: title) }
+            }
+            .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Your other devices show the change when they sync.")
+        }
+    }
+
+    @ViewBuilder private func tile(_ row: Row, in rows: [Row]) -> some View {
+        switch row.item {
+        case let .folder(id, title, smart, pending):
+            Button {
+                withAnimation(.smooth(duration: 0.2)) { path.append(id) }
+            } label: {
+                PinTile(title: title, url: nil, smart: smart, pending: pending,
+                        holds: rows.subtree(of: id).compactMap(\.item.page))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .accessibilityIdentifier("folder.folder")
+            .contextMenu {
+                if editable {
+                    Button("Rename…", systemImage: "pencil") { naming = Naming(id: id, title: title) }
+                    moves(id, in: rows)
+                    if !smart {
+                        Button("Delete Folder", systemImage: "trash", role: .destructive) {
+                            browser.change { await $0.removeFolder(id) }
+                        }
+                    }
+                }
+            }
+        case let .page(page):
+            Button {
+                browser.open(page)
+                dismiss()
+            } label: {
+                PinTile(title: page.title, url: page.url,
+                        open: browser.tabs.contains { $0.origin == page.id }, pending: page.pending)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(page.title.isEmpty ? site(page.url) : page.title)
+            .accessibilityIdentifier("folder.page")
+            .contextMenu {
+                if editable {
+                    Button("Rename…", systemImage: "pencil") { naming = Naming(id: page.id, title: page.title) }
+                    moves(page.id, in: rows)
+                    Button("Unpin", systemImage: "pin.slash", role: .destructive) {
+                        browser.change { await $0.remove(page.id) }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Where pinned item `id` can move to: the top of the tree, and the
+    /// other folders, last in each.
+    @ViewBuilder private func moves(_ id: String, in rows: [Row]) -> some View {
+        let inside = Set(rows.subtree(of: id).map(\.item.id))
+        let from = rows.parent(of: id)
+        if from != nil {
+            Button("Move to Top Level", systemImage: "arrow.up.to.line") {
+                browser.change { await $0.movePinned(id, into: nil, before: nil) }
+            }
+        }
+        ForEach(rows.folders.filter { !inside.contains($0.id) && $0.id != from }, id: \.id) { folder in
+            Button("Move to “\(folder.title)”", systemImage: "folder") {
+                browser.change { await $0.movePinned(id, into: folder.id, before: nil) }
+            }
+        }
+    }
+}
+
+/// A tab open here as a card: the picture of its page (`Snapshots`), or its
+/// site's mark while there is none, with its name below. `front`: the tab
+/// on screen; `pinned`: it shows a pinned page of its space. With `close`,
+/// a button to close it.
+private struct TabCard: View {
+    let tab: Tab
+    let image: UIImage?
+    var front = false
+    var pinned = false
+    let open: () -> Void
+    var close: (() -> Void)?
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        VStack(spacing: 7) {
+            Color.tile
+                .aspectRatio(1 / Snapshots.shape, contentMode: .fit)
+                .overlay(alignment: .top) {
+                    if let image {
+                        Image(uiImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                    } else {
+                        SiteMark(title: tab.label, url: tab.url.absoluteString, size: 48)
+                            .frame(maxHeight: .infinity)
+                    }
+                }
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(front ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary),
+                                            lineWidth: front ? 2.5 : 1))
+                .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+                // A tap, not a button: a button would keep the card from
+                // being dragged.
+                .contentShape(shape)
+                .onTapGesture(perform: open)
+                .accessibilityElement()
+                .accessibilityLabel(tab.label)
+                .accessibilityAddTraits(front ? [.isButton, .isSelected] : .isButton)
+                .accessibilityIdentifier("tab.card")
+                .overlay(alignment: .topLeading) {
+                    if pinned {
+                        Image(systemName: "pin.fill")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 24, height: 24)
+                            .background(.tint, in: .circle)
+                            .padding(7)
+                            .accessibilityLabel("Pinned")
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if let close {
+                        Button("Close", systemImage: "xmark", action: close)
+                            .labelStyle(.iconOnly)
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 24, height: 24)
+                            .background(.black.opacity(0.5), in: .circle)
+                            // On a dark page too.
+                            .overlay(Circle().strokeBorder(.white.opacity(0.4)))
+                            // Room around it to touch.
+                            .padding(7)
+                            .contentShape(.rect)
+                    }
+                }
+            HStack(spacing: 5) {
+                SiteMark(title: tab.label, url: tab.url.absoluteString, size: 16)
+                Text(tab.label)
+                    .font(.caption)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 4)
+            .accessibilityHidden(true)
+        }
     }
 }
 
@@ -960,10 +1552,18 @@ private struct Lifted<Content: View>: View {
 private struct Tracked: ViewModifier {
     let id: String
     @Binding var frames: [String: CGRect]
+    /// Where it stands, kept for when it comes back into view: a list
+    /// that only builds what is in view takes it out and puts it back
+    /// without its place having changed.
+    @State private var frame: CGRect?
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("rows")) } action: { frames[id] = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("rows")) } action: {
+                frame = $0
+                frames[id] = $0
+            }
+            .onAppear { if let frame { frames[id] = frame } }
             .onDisappear { frames[id] = nil }
     }
 }
@@ -983,19 +1583,36 @@ private struct Part<Rows: View, Trailing: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                // Verbatim: the capitals are only drawn, VoiceOver reads the
-                // words as written (it spells a localized text out in capitals).
-                Text(verbatim: String(localized: title))
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                trailing
-            }
-            .padding(.bottom, 4)
+            PartHeading(title: title) { trailing }
+                .padding(.bottom, 4)
             rows
+        }
+    }
+}
+
+/// The small heading of a part of a space's page, maybe with how many it
+/// holds and with an action at its end.
+private struct PartHeading<Trailing: View>: View {
+    let title: LocalizedStringResource
+    var count: Int?
+    @ViewBuilder let trailing: Trailing
+
+    var body: some View {
+        HStack {
+            // Verbatim: the capitals are only drawn, VoiceOver reads the
+            // words as written (it spells a localized text out in capitals).
+            Text(verbatim: String(localized: title))
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+                .accessibilityAddTraits(.isHeader)
+            if let count {
+                Text(verbatim: "\(count)")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.tertiary)
+            }
+            Spacer()
+            trailing
         }
     }
 }
@@ -1112,45 +1729,6 @@ private struct ActionPanel: View {
     }
 }
 
-private struct FolderRow: View {
-    let title: String
-    let smart: Bool
-    let open: Bool
-    var pending = false
-    let toggle: () -> Void
-
-    var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: 12) {
-                Image(systemName: smart ? "sparkles.rectangle.stack" : (open ? "folder" : "folder.fill"))
-                    .foregroundStyle(.tint)
-                    .frame(width: 32)
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 6) {
-                        Text(title).lineLimit(1)
-                        if pending { Waiting() }
-                    }
-                    if smart {
-                        Text("Fills itself on the desktop")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                Spacer(minLength: 0)
-                if !smart {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                }
-            }
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .padding(.vertical, 8)
-    }
-}
-
 /// The mark of a change made here that no desktop of the chain made yet.
 private struct Waiting: View {
     var body: some View {
@@ -1196,4 +1774,10 @@ struct SiteMark: View {
                 .overlay(shape.strokeBorder(.quaternary.opacity(0.6)))
         }
     }
+}
+
+extension Color {
+    /// The ground of a tile or a card on a space's page: white on the
+    /// light page, a lighter grey on the dark one.
+    static let tile = Color(.secondarySystemGroupedBackground)
 }

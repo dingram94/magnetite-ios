@@ -5,9 +5,7 @@ import XCTest
 /// with `TEST_RUNNER_DEMO_SERVER=http://localhost:…`); joins its chain
 /// unless the app already did.
 final class BrowsingTests: XCTestCase {
-    /// The demo chain's sync code (32 zero bytes).
-    private let words = Array(repeating: "abandon", count: 23).joined(separator: " ") + " art"
-    private let server = ProcessInfo.processInfo.environment["DEMO_SERVER"] ?? "http://localhost:8787"
+    private let server = XCUIApplication.demoServer
     private var app: XCUIApplication!
 
     override func setUpWithError() throws {
@@ -15,23 +13,8 @@ final class BrowsingTests: XCTestCase {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad)
         app = XCUIApplication()
         app.launch()
-        if app.buttons["Join a Sync Chain"].waitForExistence(timeout: 3) {
-            app.buttons["Join a Sync Chain"].firstMatch.tap()
-            app.buttons["Your own server"].tap()
-            let address = app.textFields["https://sync.example.org"]
-            address.tap()
-            address.typeText(server)
-            let code = app.textFields["24 words"]
-            code.tap()
-            code.typeText(words)
-            app.buttons["Join"].tap()
-        }
-        // A tab an earlier test left in front: back to the start page.
-        if app.buttons["More"].waitForExistence(timeout: 3) {
-            tabs("New Tab")
-            app.buttons.matching(identifier: "xmark").firstMatch.tap()
-        }
-        XCTAssertTrue(app.staticTexts["Wikipedia"].waitForExistence(timeout: 15))
+        app.backToStart()
+        app.joinDemoChain()
     }
 
     /// A word typed in the address field offers the chain's page that
@@ -50,7 +33,7 @@ final class BrowsingTests: XCTestCase {
     /// Holding a link and picking "Open in Background" adds a tab behind the
     /// one in front.
     func testHoldingALinkOpensItBehind() {
-        app.staticTexts["Example"].firstMatch.tap()
+        app.buttons["Example"].firstMatch.tap()
         let link = app.webViews.links["Learn more"]
         XCTAssertTrue(link.waitForExistence(timeout: 30))
         let before = Int(app.buttons["Tabs"].value as? String ?? "") ?? 0
@@ -77,7 +60,7 @@ final class BrowsingTests: XCTestCase {
         // The history's "Done", then the sidebar's sheet under it.
         app.navigationBars["History"].buttons["Done"].tap()
         app.buttons["Done"].firstMatch.tap()
-        tabs("Close Tab")
+        tab("Close Tab")
 
         app.textFields["Search or enter address"].tap()
         app.typeText("iana")
@@ -87,7 +70,7 @@ final class BrowsingTests: XCTestCase {
 
     /// The demo server's page has an image EasyList blocks. Blocked once the
     /// lists are in use (they come with the first web page); loaded on a
-    /// site that the page's menu lets load everything.
+    /// site whose sheet has the switch for ads off.
     func testAnAdIsBlockedUnlessTheSiteIsAllowed() {
         // Typed: a link from another app reaches the app only with https.
         app.textFields["Search or enter address"].tap()
@@ -100,9 +83,9 @@ final class BrowsingTests: XCTestCase {
         }
         XCTAssertTrue(blocked.exists)
 
-        site("Allow Ads Here")
+        blockAds(false)
         XCTAssertTrue(app.webViews.staticTexts["The ad loaded"].waitForExistence(timeout: 10))
-        site("Block Ads Here")
+        blockAds(true)
         XCTAssertTrue(blocked.waitForExistence(timeout: 10))
     }
 
@@ -115,7 +98,7 @@ final class BrowsingTests: XCTestCase {
         let named = NSPredicate(format: "label BEGINSWITH 'magnetite-demo'")
         let card = app.buttons.matching(named).firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 20))
-        XCTAssertTrue(app.staticTexts["Wikipedia"].exists, "back on the start page")
+        XCTAssertTrue(app.buttons["Wikipedia"].firstMatch.exists, "back on the start page")
         card.tap()
         let row = app.collectionViews.staticTexts.matching(named).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
@@ -140,7 +123,7 @@ final class BrowsingTests: XCTestCase {
     /// A page in the private space is not in History, and its tab is gone
     /// once the app ended.
     func testAPrivateTabLeavesNoTrace() {
-        app.buttons["Private"].tap()
+        app.space("Private").tap()
         XCTAssertTrue(app.staticTexts["Private tabs"].waitForExistence(timeout: 5))
         let token = String(UUID().uuidString.prefix(8))
         app.textFields["Search or enter address"].tap()
@@ -156,21 +139,30 @@ final class BrowsingTests: XCTestCase {
 
         app.terminate()
         app.launch()
-        app.buttons["Private"].tap()
+        app.space("Private").tap()
         XCTAssertTrue(app.staticTexts["Private tabs"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["No tabs open in this space. Type an address below, or pick a page above."].exists)
     }
 
-    /// Pick `item` in the site's menu, at the start of the address.
-    private func site(_ item: String) {
+    /// Set the switch for ads in the site's sheet, at the start of the
+    /// address; the page loads again.
+    private func blockAds(_ on: Bool) {
         app.buttons["Site Settings"].tap()
-        app.collectionViews.buttons[item].firstMatch.tap()
+        let block = app.switches["Block Ads"]
+        XCTAssertTrue(block.waitForExistence(timeout: 5))
+        XCTAssertEqual(block.value as? String, on ? "0" : "1")
+        // Its knob, not its middle: the switch is drawn a little smaller.
+        block.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap()
+        XCTAssertEqual(block.value as? String, on ? "1" : "0")
+        app.closeSheet()
     }
 
-    /// Hold the button for the tabs and pick `item`.
-    private func tabs(_ item: String) {
-        app.buttons["Tabs"].press(forDuration: 1)
-        app.collectionViews.buttons[item].firstMatch.tap()
+    /// Pick `item` in the tab's sheet, behind "…".
+    private func tab(_ item: String) {
+        app.buttons["More"].tap()
+        app.touchable(item).tap()
+        // It is done once the sheet is gone.
+        sleep(1)
     }
 
     /// The history, from the library in the sidebar's sheet over the page.

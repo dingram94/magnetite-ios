@@ -28,14 +28,18 @@ final class Browser {
     let history = BrowsingHistory()
     let blocker = ContentBlocker()
     let downloads = Downloads()
+    let snapshots = Snapshots()
     private(set) var tabs: [Tab] = []
     /// Tabs sent to the desktop that no desktop has opened yet.
     private(set) var sent: [Tab] = []
     /// The tab on screen; none: the sidebar is the start page.
     private(set) var front: Tab.ID? {
+        // The page that leaves the screen: as it looked last.
+        willSet { if front != newValue { snapshot() } }
         didSet { if front != oldValue { cameToFront() } }
     }
     private(set) var spaceID: String
+
 
     /// The pages loaded right now, by tab. A tab without one loads when shown.
     @ObservationIgnored private var pages: [Tab.ID: WebPage] = [:]
@@ -82,6 +86,7 @@ final class Browser {
         spaceID = saved?.space ?? Self.home.id
         settle()
         cameToFront()
+        snapshots.keepOnly(Set(tabs.map(\.id)))
         memoryWarning = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -227,6 +232,9 @@ final class Browser {
         tabs[i].space = space.id
         tabs[i].origin = nil
         pages[tab.id] = nil
+        // Its page loads again there: no picture of it as it was, which a
+        // private space must not leave in the caches either.
+        snapshots.forget(tab.id)
         // The tab on screen stays on screen, in its new space.
         if front == tab.id { spaceID = space.id }
         save()
@@ -259,6 +267,7 @@ final class Browser {
         tabs.removeAll { $0.id == tab.id }
         pages[tab.id] = nil
         if front == tab.id { front = nil }
+        snapshots.forget(tab.id)
         save()
     }
 
@@ -434,6 +443,14 @@ final class Browser {
         // page's links stay private.
         page.opensTab = { [weak self] url, inBackground in self?.open(url, inBackground: inBackground, in: space) }
         page.leavesTrace = !space.ephemeral
+        // Loaded, and a moment later drawn: its picture for the tab's card.
+        page.loaded = { [weak self] in
+            Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(600))
+                guard let self, self.front == id else { return }
+                self.snapshot()
+            }
+        }
         page.closes = { [weak self] in
             if let self, let tab = tabs.first(where: { $0.id == id }) { close(tab) }
         }
@@ -523,6 +540,13 @@ final class Browser {
     private func unloadHidden() {
         ahead?.cancel()
         pages = pages.filter { $0.key == front }
+        snapshots.unload()
+    }
+
+    /// A picture of the page on screen, for its tab's card in the sidebar.
+    func snapshot() {
+        guard let tab = frontTab, let page = pages[tab.id] else { return }
+        snapshots.take(of: page, for: tab.id, kept: !isPrivate(tab))
     }
 
     private func save() {
