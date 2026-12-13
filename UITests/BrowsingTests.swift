@@ -55,6 +55,11 @@ final class BrowsingTests: XCTestCase {
         XCTAssertTrue(link.waitForExistence(timeout: 30))
         let before = Int(app.buttons["Tabs"].value as? String ?? "") ?? 0
         link.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Open in Background"].waitForExistence(timeout: 5))
+        // The app's own items, without tracking parameters, in place of WebKit's.
+        for title in ["Copy Link", "Share"] {
+            XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", title)).count, 1, title)
+        }
         app.buttons["Open in Background"].tap()
         XCTAssertTrue(app.buttons["example.org"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["Tabs"].value as? String, "\(before + 1)")

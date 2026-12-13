@@ -11,6 +11,8 @@ struct SpaceSettings: View {
     let id: String
 
     @State private var name = ""
+    /// The space's name as this page last took it: one typed since is a rename.
+    @State private var seen = ""
     @State private var deleting = false
 
     private var spaces: [Space] { sync.sidebar?.spaces ?? [] }
@@ -27,7 +29,16 @@ struct SpaceSettings: View {
         }
         .navigationTitle(space?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { name = space?.title ?? "" }
+        .onAppear {
+            name = space?.title ?? ""
+            seen = name
+        }
+        // Renamed on another device: shown here too, unless a name is typed.
+        .onChange(of: space?.title) { _, title in
+            guard let title else { return }
+            if name == seen { name = title }
+            seen = title
+        }
         .onDisappear(perform: rename)
     }
 
@@ -104,7 +115,7 @@ struct SpaceSettings: View {
     /// The name typed, if it is one and another than the space has.
     private func rename() {
         let title = name.trimmingCharacters(in: .whitespaces)
-        guard let space, !title.isEmpty, title != space.title else { return }
+        guard space != nil, !title.isEmpty, title != seen else { return }
         browser.change { await $0.rename(id, to: title) }
     }
 
