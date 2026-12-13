@@ -48,11 +48,24 @@ of icons. On an iPad the sidebar stays beside the page, as on the desktop.
 ADS AND TRACKERS BLOCKED
 Magnetite blocks ads and trackers with the same filter lists as on the
 desktop, before they load. A site's menu turns blocking off for that site.
+Links you copy or share, and links other apps open in Magnetite, lose their
+tracking parameters. A signed link stays whole, and Settings turns this off.
 
 HISTORY, BOOKMARKS, DOWNLOADS
 The pages you visit are offered while you type, and kept on this device only,
 for as long as you choose. The bookmarks of your spaces are a tap away, and
 downloads land in the Files app.
+
+SORTED BY HAND
+Hold a favorite, a pinned tab or a folder and drag it where it belongs. Make
+folders, sort your spaces and give each its icon and colour, in the sidebar
+or in Settings.
+
+TABS THAT TIDY THEMSELVES
+In a sync chain, a tab you close goes to the chain's archive, and so does one
+you have not looked at for a while, as on the desktop. Each of your devices
+can bring it back. Private tabs leave nothing there, and neither does a
+device that keeps its tabs to itself.
 
 PRIVATE TABS
 The private space leaves nothing behind: no history, and its cookies and
@@ -62,8 +75,8 @@ devices.
 YOUR SIDEBAR, WITH YOU
 Join the sync chain of Magnetite on your computer and its spaces, favorites
 and pinned tabs are here too, each space in its colour. Pin a page, add a
-favorite or start a space here, and your computer makes the change when it
-syncs. Your computer lists the tabs open here and can take one over; "Send
+favorite or start a space here, and your other devices show it when they
+sync. Your computer lists the tabs open here and can take one over; "Send
 to Desktop" asks for that.
 
 SYNC THAT ONLY YOU CAN READ
@@ -81,7 +94,28 @@ The code is public under the EUPL-1.2: https://github.com/magnetite-browser
 
 ### What's new
 
-None for the first version: the store asks for it from the second on.
+0.3.0:
+
+- A space's page made for a phone: the favorites in one row on top, pinned
+  pages as tiles, a folder as a tile that opens in a sheet, and the tabs open
+  here as cards with a picture of their page.
+- Hold a favorite, a pinned tab, a folder or a tab's card and drag it where
+  it belongs. Make and delete folders, sort your spaces, and give a space its
+  icon and colour.
+- Two sheets in the bar: "…" for the tab (share, pin, favorite, bookmark,
+  copy, send to your computer, move to another space, duplicate), the address
+  for the site (text size, kept for the site; blocking; the desktop site;
+  find on page). Swipe along the bar to the next tab.
+- The archive: in a sync chain, a tab you close goes to its archive, where
+  each of your devices can bring it back, and so does a tab you have not
+  looked at for 12 hours, or the time you set. Private tabs leave nothing
+  there.
+- Settings in sections, with a search: a page for each space, your favorites
+  to sort, add and remove, your bookmarks to add and remove, and website data
+  site by site.
+- Links you copy or share, and links other apps open in Magnetite, lose their
+  tracking parameters. A signed link stays whole, and Settings turns this
+  off.
 
 ## Answers in App Store Connect
 
