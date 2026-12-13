@@ -69,6 +69,23 @@ final class BarTests: XCTestCase {
         XCTAssertTrue(app.card("Example Domain").waitForExistence(timeout: 5))
     }
 
+    /// "+" in the sidebar over a page starts a new tab, typing its address:
+    /// the keyboard comes while the sidebar's sheet goes, and the bar rises
+    /// onto it (once the two kept the app busy without end).
+    func testTheSidebarsPlusOverAPageStartsANewTab() {
+        open("https://example.org/", shows: "example.org")
+        for _ in 0..<2 {
+            app.buttons["Tabs"].tap()
+            XCTAssertTrue(app.card("Example Domain").waitForExistence(timeout: 5))
+            app.touchable("New Tab").tap()
+            XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 8))
+            cancel()
+            // Back to the tab that is open, by its card on the start page.
+            app.card("Example Domain").tap()
+            XCTAssertTrue(app.buttons["Tabs"].waitForExistence(timeout: 8))
+        }
+    }
+
     /// The address, held, offers to copy it; a tap starts typing.
     func testTheAddressHeldOffersToCopyIt() {
         open("https://example.org/", shows: "example.org")
