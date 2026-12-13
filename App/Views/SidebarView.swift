@@ -644,6 +644,8 @@ private struct SpacePage: View {
         // after a moment if it took none.
         Task {
             try? await Task.sleep(for: .seconds(3))
+            // Not under another row that is carried by now: it would jump back.
+            guard dragged == nil else { return }
             shownPinned = nil
         }
         return true
@@ -726,8 +728,8 @@ private struct SpacePage: View {
                 }
                 .coordinateSpace(.named("rows"))
                 // The chain has the change: its rows are the ones to show.
-                .onChange(of: space.pinned) { shownPinned = nil }
-                .onChange(of: space.favorites) { shownFavorites = nil }
+                .onChange(of: space.pinned) { if dragged == nil { shownPinned = nil } }
+                .onChange(of: space.favorites) { if dragged == nil { shownFavorites = nil } }
             }
             .scrollIndicators(.hidden)
             .refreshable { await browser.syncNow() }

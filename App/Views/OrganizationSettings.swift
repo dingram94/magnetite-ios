@@ -379,19 +379,29 @@ struct PinnedSettings: View {
         }
     }
 
-    /// One row was dragged: it goes before the row that follows it now, into
-    /// the folder that row is in. A folder takes what is inside it along.
+    /// One row was dragged. Below a folder's name it goes into the folder,
+    /// first; below the last row of a folder, last in that folder; else
+    /// before the row that follows it now, into the folder that row is in.
+    /// A folder takes what is inside it along.
     private func move(from: IndexSet, to: Int) {
         guard let at = from.first else { return }
         let moved = rows[at].item.id
         let taken = Set(rows.subtree(of: moved).map(\.item.id))
-        // The rows that stay, and how many of them stand before the place.
+        // The rows that stay, and those above and below the place.
         let rest = rows.filter { !taken.contains($0.item.id) }
         let place = rows[..<min(to, rows.count)].count { !taken.contains($0.item.id) }
-        if place < rest.count {
-            let next = rest[place].item.id
-            let folder = rest.parent(of: next)
-            browser.change { await $0.movePinned(moved, into: folder, before: next) }
+        let above = place > 0 ? rest[place - 1] : nil
+        let below = place < rest.count ? rest[place] : nil
+        let fills = { (folder: String?) in rest.contains { $0.item.id == folder && Self.smart($0) } }
+        if let above, case let .folder(folder, _, false, _) = above.item {
+            let first = below.flatMap { rest.parent(of: $0.item.id) == folder ? $0.item.id : nil }
+            browser.change { await $0.movePinned(moved, into: folder, before: first) }
+        } else if let above, above.depth > below?.depth ?? 0, !fills(rest.parent(of: above.item.id)) {
+            let folder = rest.parent(of: above.item.id)
+            browser.change { await $0.movePinned(moved, into: folder, before: nil) }
+        } else if let below {
+            let folder = rest.parent(of: below.item.id)
+            browser.change { await $0.movePinned(moved, into: folder, before: below.item.id) }
         } else {
             browser.change { await $0.movePinned(moved, into: nil, before: nil) }
         }

@@ -36,7 +36,12 @@ final class Browser {
     private(set) var front: Tab.ID? {
         // The page that leaves the screen: as it looked last.
         willSet { if front != newValue { snapshot() } }
-        didSet { if front != oldValue { cameToFront() } }
+        didSet {
+            guard front != oldValue else { return }
+            // The tab that left the screen was in use until now.
+            if let left = tabs.firstIndex(where: { $0.id == oldValue }) { tabs[left].used = Date() }
+            cameToFront()
+        }
     }
     private(set) var spaceID: String
 

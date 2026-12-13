@@ -351,9 +351,10 @@ extension WebPage: WKUIDelegate {
         }
     }
 
-    /// Holding a link: open it in a new tab, behind, or on the desktop, then
-    /// what WebKit offers itself (copy, share…), without its reading list,
-    /// which is Safari's.
+    /// Holding a link: open it in a new tab, behind, or on the desktop; copy
+    /// or share it without its tracking parameters (`Links`), in place of
+    /// WebKit's own items for that; then the rest of what WebKit offers,
+    /// without its reading list, which is Safari's.
     func webView(_ webView: WKWebView, contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo,
                  completionHandler: @escaping (UIContextMenuConfiguration?) -> Void) {
         guard let url = elementInfo.linkURL, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
@@ -376,8 +377,20 @@ extension WebPage: WKUIDelegate {
                 ours.append(UIAction(title: String(localized: "Send to Desktop"),
                                      image: UIImage(systemName: "laptopcomputer.and.arrow.down")) { _ in send() })
             }
-            let theirs = offered.filter { !(($0 as? UIAction)?.identifier.rawValue.contains("ReadingList") ?? false) }
-            return UIMenu(children: [UIMenu(options: .displayInline, children: ours)] + theirs)
+            let passing = [
+                UIAction(title: String(localized: "Copy Link"), image: UIImage(systemName: "link")) { _ in
+                    Links.copy(url)
+                },
+                UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up")) { _ in
+                    self?.share(Links.shared(url))
+                },
+            ]
+            let theirs = offered.filter { item in
+                let id = (item as? UIAction)?.identifier.rawValue ?? ""
+                return !["ReadingList", "Copy", "Share"].contains { id.contains($0) }
+            }
+            return UIMenu(children: [UIMenu(options: .displayInline, children: ours),
+                                     UIMenu(options: .displayInline, children: passing)] + theirs)
         })
     }
 
@@ -396,9 +409,23 @@ extension WebPage: WKUIDelegate {
     /// Show `alert` over whatever is on screen; `otherwise` runs when
     /// nothing can show it, so the page always gets its answer.
     private func show(_ alert: UIAlertController, otherwise: () -> Void) {
-        var top = view.window?.rootViewController
-        while let over = top?.presentedViewController { top = over }
         guard let top else { return otherwise() }
         top.present(alert, animated: true)
+    }
+
+    /// The system's share sheet for `url`, over whatever is on screen.
+    private func share(_ url: URL) {
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        // On an iPad it points at the page.
+        sheet.popoverPresentationController?.sourceView = view
+        sheet.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
+        top?.present(sheet, animated: true)
+    }
+
+    /// The view controller on top of the page's window.
+    private var top: UIViewController? {
+        var top = view.window?.rootViewController
+        while let over = top?.presentedViewController { top = over }
+        return top
     }
 }
