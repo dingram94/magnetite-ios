@@ -245,8 +245,10 @@ private struct TabSettings: View {
                     }
                 }
             } footer: {
-                if sync.joined {
+                if sync.joined && sync.sharesTabs {
                     Text("A tab that was not on screen for this long is closed and goes to the archive, where each of your devices can bring it back. Pinned tabs, favorites and private tabs are left where they are.")
+                } else if sync.joined {
+                    Text("A tab that was not on screen for this long is closed and goes to the archive of your sync chain. This device does not show its tabs on your other devices (Settings → Sync): its tabs stay open.")
                 } else {
                     Text("A tab that was not on screen for this long is closed and goes to the archive of your sync chain. This device is in no chain: its tabs stay open.")
                 }

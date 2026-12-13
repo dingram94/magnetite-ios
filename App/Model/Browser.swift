@@ -33,7 +33,12 @@ final class Browser {
     private(set) var sent: [Tab] = []
     /// The tab on screen; none: the sidebar is the start page.
     private(set) var front: Tab.ID? {
-        didSet { if front != oldValue { cameToFront() } }
+        didSet {
+            guard front != oldValue else { return }
+            // The tab that left the screen was in use until now.
+            if let left = tabs.firstIndex(where: { $0.id == oldValue }) { tabs[left].used = Date() }
+            cameToFront()
+        }
     }
     private(set) var spaceID: String
 
@@ -501,7 +506,8 @@ final class Browser {
     /// The sites that keep something here, in any space, by name.
     func websiteData() async -> [String] {
         var sites: Set<String> = []
-        for store in stores {
+        // Not what private tabs keep: it goes when the app does.
+        for store in stores where store.isPersistent {
             let records = await store.dataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes())
             sites.formUnion(records.map(\.displayName))
         }
