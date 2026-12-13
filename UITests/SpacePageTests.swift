@@ -54,6 +54,33 @@ final class SpacePageTests: XCTestCase {
         XCTAssertFalse(app.pinned("Magnetite").isSelected)
     }
 
+    /// "+" in the sidebar over a page starts the new tab in the space the
+    /// sidebar shows, not in the first one (the keyboard once squeezed the
+    /// sheet as it went, and its pages turned back to the first space).
+    func testANewTabFromTheSidebarStaysInItsSpace() {
+        app.space("Work").tap()
+        XCTAssertTrue(app.pinned("magnetite").waitForExistence(timeout: 5))
+        app.textFields["Search or enter address"].tap()
+        app.typeText("example.org\n")
+        XCTAssertTrue(app.buttons["example.org"].waitForExistence(timeout: 30))
+        for _ in 0..<3 {
+            app.buttons["Tabs"].tap()
+            XCTAssertTrue(app.card("Example Domain").waitForExistence(timeout: 5))
+            app.touchable("New Tab").tap()
+            let cancel = app.buttons.matching(identifier: "Cancel").allElementsBoundByIndex.first { $0.isHittable }
+            XCTAssertNotNil(cancel)
+            sleep(1)
+            XCTAssertTrue(app.space("Work").isSelected)
+            XCTAssertFalse(app.space("Home").isSelected)
+            cancel?.tap()
+            app.card("Example Domain").tap()
+            XCTAssertTrue(app.buttons["Tabs"].waitForExistence(timeout: 8))
+        }
+        // As it was found: no tab, the first space.
+        app.backToStart()
+        app.space("Home").tap()
+    }
+
     /// A page in a folder's sheet opens from the start page, and the sheet
     /// goes with the start page.
     func testAPageInAFolderOpensAndItsSheetGoes() {
