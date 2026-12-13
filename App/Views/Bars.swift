@@ -719,6 +719,12 @@ struct PageMenu: View {
                                 browser.change { await $0.addFavorite(url, title: page.title, in: space) }
                             }
                         }
+                        // A bookmark is saved once per space; taken out again in the library or in Settings.
+                        if !space.bookmarks.contains(where: { $0.item.page?.url == url.absoluteString }) {
+                            Button("Add to Bookmarks", systemImage: "bookmark") {
+                                browser.change { await $0.addBookmark(url, title: page.title, in: space) }
+                            }
+                        }
                     }
                     Button("Send to Desktop", systemImage: "laptopcomputer.and.arrow.down") {
                         browser.sendToDesktop(tab)

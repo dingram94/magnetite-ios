@@ -19,7 +19,8 @@ struct SidebarView: View {
     @State private var joinShown = false
     /// Folders folded shut, by id, in every space. Open is the usual state.
     @State private var folded: Set<String> = []
-    /// What is being renamed, or named (a new space: `newSpace`).
+    @State private var newSpaceShown = false
+    /// What is being renamed.
     @State private var naming: Naming?
     @State private var name = ""
 
@@ -36,10 +37,11 @@ struct SidebarView: View {
         .background { SpaceTint(space: browser.space) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if browser.spaces.count > 1 || sync.joined {
-                SpaceSwitcher { naming = Naming(id: Naming.newSpace, title: "") }
+                SpaceSwitcher { newSpaceShown = true }
             }
         }
         .sheet(isPresented: $settingsShown) { SettingsView() }
+        .sheet(isPresented: $newSpaceShown) { NewSpaceSheet(shows: true) }
         .sheet(item: $library) { $0.view }
         .sheet(isPresented: $joinShown) { JoinView() }
         // A page came to the front (a link from another app): on a wide
@@ -51,29 +53,17 @@ struct SidebarView: View {
             }
         }
         .onChange(of: naming?.id) { name = naming?.title ?? "" }
-        .alert(naming?.id == Naming.newSpace ? "New Space" : "Rename",
-               isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }),
+        .alert("Rename", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }),
                presenting: naming) { item in
             TextField("Name", text: $name)
-            Button(item.id == Naming.newSpace ? "Add" : "Rename") { save(item) }
-                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+            Button("Rename") {
+                let title = name.trimmingCharacters(in: .whitespaces)
+                browser.change { await $0.rename(item.id, to: title) }
+            }
+            .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("Your other devices show the change when they sync.")
-        }
-    }
-
-    private func save(_ item: Naming) {
-        let title = name.trimmingCharacters(in: .whitespaces)
-        if item.id == Naming.newSpace {
-            browser.change { sync in
-                await sync.newSpace(named: title)
-                // The new space is the chain's last one (the private space
-                // comes after it): show it.
-                if let new = sync.sidebar?.spaces.last { browser.show(space: new) }
-            }
-        } else {
-            browser.change { await $0.rename(item.id, to: title) }
         }
     }
 
@@ -97,10 +87,8 @@ private struct SpaceTint: View {
     }
 }
 
-/// Something being named: an item to rename, with its name so far, or a
-/// new space.
+/// An item being renamed, with its name so far.
 private struct Naming: Identifiable {
-    static let newSpace = "new space"
     let id: String
     let title: String
 }
