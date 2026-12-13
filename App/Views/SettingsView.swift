@@ -103,10 +103,11 @@ struct SettingsView: View {
     // MARK: Search
 
     /// A setting the search finds, and the page it is on.
-    private struct Entry: Identifiable {
+    private struct Entry: Identifiable, Hashable {
         let title: String
         let place: SettingsPlace
-        var id: String { title }
+        // Both: two spaces may have one name, or a setting's.
+        var id: Self { self }
     }
 
     /// Every setting by its name, and every space of the chain by its own.
