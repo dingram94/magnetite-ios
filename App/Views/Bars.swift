@@ -80,9 +80,13 @@ struct PhoneBar: View {
         // The bar follows the keyboard by itself (the layout ignores it):
         // SwiftUI's own room for the keyboard stays too large after Find on
         // Page, whose bar leaves without a last keyboard notification.
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { restingBottom = $0 }
         .offset(y: editing ? -lift : 0)
         .animation(.smooth(duration: 0.3), value: editing ? lift : 0)
+        // Where it rests, measured outside the lift: measured inside, the
+        // lift moves what it is worked out from. A sheet that makes room
+        // for the keyboard lays the bar out without animation, and the
+        // two then answered each other without end (the sidebar's "+").
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { restingBottom = $0 }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
             guard let end = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
                   let window = UIApplication.shared.connectedScenes.lazy
