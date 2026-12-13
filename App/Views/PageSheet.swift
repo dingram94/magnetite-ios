@@ -478,6 +478,7 @@ struct SheetTile: View {
     var body: some View {
         Button(action: action) { Self.label(title, symbol, on: on) }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     static func label(_ title: LocalizedStringKey, _ symbol: String, on: Bool = false) -> some View {

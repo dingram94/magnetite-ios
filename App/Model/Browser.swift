@@ -546,7 +546,7 @@ final class Browser {
     /// A picture of the page on screen, for its tab's card in the sidebar.
     func snapshot() {
         guard let tab = frontTab, let page = pages[tab.id] else { return }
-        snapshots.take(of: page, for: tab.id, kept: !isPrivate(tab))
+        snapshots.take(of: page, for: tab.id, kept: !isPrivate(tab) && page.leavesTrace)
     }
 
     private func save() {

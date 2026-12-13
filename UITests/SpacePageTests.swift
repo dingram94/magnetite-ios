@@ -54,6 +54,16 @@ final class SpacePageTests: XCTestCase {
         XCTAssertFalse(app.pinned("Magnetite").isSelected)
     }
 
+    /// A page in a folder's sheet opens from the start page, and the sheet
+    /// goes with the start page.
+    func testAPageInAFolderOpensAndItsSheetGoes() {
+        app.pinned("Reading").tap()
+        XCTAssertTrue(app.inFolder("Rust").waitForExistence(timeout: 5))
+        app.inFolder("Rust").tap()
+        XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.inFolder("Rust").waitForNonExistence(timeout: 5), "the folder's sheet is gone")
+    }
+
     /// The tabs of the other devices are a row that says how many, and
     /// lists them at a tap.
     func testTheOtherDevicesTabsAreListedAtATap() {

@@ -30,7 +30,8 @@ final class Snapshots {
     }
 
     /// Take a picture of `page` as it is on screen now. `kept`: also for
-    /// the next start (not a private tab's).
+    /// the next start (not a private tab's, nor one of a space that keeps
+    /// nothing).
     func take(of page: WebPage, for tab: Tab.ID, kept: Bool) {
         let view = page.view
         // Only what is on screen can be drawn, and a page that failed shows
