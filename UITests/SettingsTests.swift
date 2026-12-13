@@ -6,9 +6,7 @@ import XCTest
 /// fresh install of the app. It changes the demo chain; start the server
 /// again before the other tests.
 final class SettingsTests: XCTestCase {
-    /// The demo chain's sync code (32 zero bytes).
-    private let words = Array(repeating: "abandon", count: 23).joined(separator: " ") + " art"
-    private let server = ProcessInfo.processInfo.environment["DEMO_SERVER"] ?? "http://localhost:8787"
+    private let server = XCUIApplication.demoServer
     private var app: XCUIApplication!
 
     override func setUpWithError() throws {
@@ -16,19 +14,8 @@ final class SettingsTests: XCTestCase {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad)
         app = XCUIApplication()
         app.launch()
-        // Joined by the test before this one, in the same run.
-        if app.buttons["Join a Sync Chain"].firstMatch.waitForExistence(timeout: 3) {
-            app.buttons["Join a Sync Chain"].firstMatch.tap()
-            app.buttons["Your own server"].tap()
-            let address = app.textFields["https://sync.example.org"]
-            address.tap()
-            address.typeText(server)
-            let code = app.textFields["24 words"]
-            code.tap()
-            code.typeText(words)
-            app.buttons["Join"].tap()
-        }
-        XCTAssertTrue(app.staticTexts["Wikipedia"].waitForExistence(timeout: 15))
+        app.backToStart()
+        app.joinDemoChain()
     }
 
     func testASpaceIsChangedSortedAddedAndDeletedInTheSettings() {
@@ -43,7 +30,8 @@ final class SettingsTests: XCTestCase {
         app.buttons["Red"].tap()
         XCTAssertTrue(app.buttons["Red"].isSelected && app.buttons["Plane"].isSelected)
         close()
-        XCTAssertTrue(app.staticTexts["House"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.space("House").waitForExistence(timeout: 5))
+        XCTAssertEqual(app.spaceTitle.label, "House")
         XCTAssertTrue(app.images["Waiting to sync"].waitForNonExistence(timeout: 10), "written into the chain")
 
         // The list of spaces takes a new one, and the search finds it.

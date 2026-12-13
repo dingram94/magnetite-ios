@@ -37,16 +37,16 @@ xcodebuild -project Magnetite.xcodeproj -scheme Magnetite \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
 ```
 
-`TEST_RUNNER_DEMO_SERVER=http://localhost:8788` points `BrowsingTests` and
-`EditingTests` at a demo server on another port
-(`DEMO_PORT=8788 cargo run --example demo_server`). `EditingTests`,
-`SettingsTests` and `OrganizingTests` change the demo chain; start the server
-again before the other tests.
+`TEST_RUNNER_DEMO_SERVER=http://localhost:8788` points the tests at a demo
+server on another port (`DEMO_PORT=8788 cargo run --example demo_server`).
+`EditingTests`, `SettingsTests` and `OrganizingTests` change the demo chain;
+start the server again before the other tests. `SpacePageTests` (a space's
+page: cards, tiles, a folder's sheet, the list of spaces) changes nothing.
 `BrowsingTests.testAnAdIsBlockedUnlessTheSiteIsAllowed` downloads the filter
 lists from their publishers, so it needs the internet, as the tests that
-open Wikipedia do. `BarTests` (a phone's bar: the swipe along it, its
-buttons held, the site's menu) and `SheetTests` need no demo server, only
-the internet.
+open Wikipedia do. `BarTests` (a phone's bar: the swipe along it, the
+tab's sheet behind "…", the site's sheet at the address) and `SheetTests`
+need no demo server, only the internet.
 
 To try it by hand, join `http://localhost:8787` ("Your own server") with the
 words the demo server prints. `curl -X POST localhost:8787/demo/take` plays a
@@ -88,12 +88,20 @@ its preview videos (with ffmpeg).
   list of sections to search, each a page, in the groups and by the names
   the desktop has them under, with a page per space and its pinned tabs,
   the favorites of all profiles in their one order, the bookmarks by space,
-  and the sites that keep data here. In the sidebar, a favorite, a pinned
-  row or a tab that is held lifts and shows its menu; moved, it is carried
-  and the others make room (`SidebarView`, which says why this is not the
-  system's own menu and drag). On a wide
-  screen (iPad) the sidebar is a column beside the page; on a narrow one it
-  is the start page and a sheet.
+  and the sites that keep data here. A space's page (`SidebarView`) has the
+  favorites in one row that stays, what is pinned as tiles (a folder is a
+  tile that opens a sheet with what it holds), the tabs of the other
+  devices as one row to open, and last the tabs open here as cards with a
+  picture of their page (`Snapshots`, in `App/Model`: kept in the caches
+  until the tab closes, a private tab's in memory only). Over a page it
+  comes up at the cards. A pinned tile or a card that is held lifts and
+  shows its menu; moved, it is carried and the others make room, and a
+  folder takes a tile let go over it (`SidebarView` says why this is not
+  the system's own menu and drag). The space's name lists the spaces by
+  name. `PageSheet` has the two sheets of the bar: what can be done with
+  the tab, behind "…", and how the site is shown, at the start of the
+  address. On a wide screen (iPad) the sidebar is a column beside the
+  page; on a narrow one it is the start page and a sheet.
 - `Core/`: generated, not in the repository.
 
 ## Licence

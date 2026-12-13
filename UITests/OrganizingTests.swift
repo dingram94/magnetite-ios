@@ -1,14 +1,12 @@
 import XCTest
 
-/// Sorting and tidying from the phone: a row of the sidebar held and moved,
-/// its menu, the folders of the pinned tabs, and the settings' pages for
-/// tabs, pinned tabs and website data. Needs the demo sync server of
-/// magnetite-mobile-core and a fresh install of the app. It changes the
-/// demo chain; start the server again before the other tests.
+/// Sorting and tidying from the phone: a favorite, a pinned tile or a card
+/// held and moved, its menu, the folders of the pinned tabs, and the
+/// settings' pages for tabs, pinned tabs and website data. Needs the demo
+/// sync server of magnetite-mobile-core and a fresh install of the app. It
+/// changes the demo chain; start the server again before the other tests.
 final class OrganizingTests: XCTestCase {
-    /// The demo chain's sync code (32 zero bytes).
-    private let words = Array(repeating: "abandon", count: 23).joined(separator: " ") + " art"
-    private let server = ProcessInfo.processInfo.environment["DEMO_SERVER"] ?? "http://localhost:8787"
+    private let server = XCUIApplication.demoServer
     private var app: XCUIApplication!
 
     override func setUpWithError() throws {
@@ -16,63 +14,116 @@ final class OrganizingTests: XCTestCase {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad)
         app = XCUIApplication()
         app.launch()
-        // Joined by the test before this one, in the same run.
-        if app.buttons["Join a Sync Chain"].firstMatch.waitForExistence(timeout: 3) {
-            app.buttons["Join a Sync Chain"].firstMatch.tap()
-            app.buttons["Your own server"].tap()
-            let address = app.textFields["https://sync.example.org"]
-            address.tap()
-            address.typeText(server)
-            let code = app.textFields["24 words"]
-            code.tap()
-            code.typeText(words)
-            app.buttons["Join"].tap()
-        }
-        XCTAssertTrue(app.staticTexts["Wikipedia"].waitForExistence(timeout: 15))
+        app.backToStart()
+        app.joinDemoChain()
     }
 
-    func testARowHeldAndMovedIsSortedAndHeldStillShowsItsMenu() {
+    func testATileHeldAndMovedIsSortedAndAFolderTakesIt() {
         let waiting = app.images["Waiting to sync"]
-        // A favorite, moved, takes the place of the one it is let go over.
-        XCTAssertLessThan(middle("Wikipedia").x, middle("Hacker News").x)
-        carry("Wikipedia", to: "Hacker News")
-        XCTAssertGreaterThan(middle("Wikipedia").x, middle("Hacker News").x)
-
-        // A pinned page let go over a folder goes into it: below it, and
-        // further in than before.
-        let before = middle("Magnetite")
-        XCTAssertLessThan(before.y, middle("Reading").y)
-        carry("Magnetite", to: "Later")
-        XCTAssertGreaterThan(middle("Magnetite").y, middle("Later").y)
-        XCTAssertGreaterThan(middle("Magnetite").x, before.x)
+        // A favorite, carried onto another, takes its place in the row.
+        let (first, second) = (app.buttons["Wikipedia"].firstMatch, app.buttons["OpenStreetMap"].firstMatch)
+        XCTAssertLessThan(first.frame.midX, second.frame.midX)
+        carry(first, to: second)
+        XCTAssertGreaterThan(first.frame.midX, second.frame.midX)
         XCTAssertTrue(waiting.waitForNonExistence(timeout: 10), "written into the chain")
 
-        // Held and not moved: its menu, which moves it out again.
-        app.staticTexts["Magnetite"].firstMatch.press(forDuration: 1.2)
-        app.buttons["Move to Top Level"].tap()
-        XCTAssertTrue(app.buttons["Move to Top Level"].waitForNonExistence(timeout: 3))
-        sleep(1)
-        XCTAssertEqual(middle("Magnetite").x, before.x, accuracy: 2)
+        // A pinned page carried onto a folder goes into it: out of the
+        // tiles at the top of the tree, and the folder counts it.
+        let (page, folder) = (app.pinned("Magnetite"), app.pinned("Reading"))
+        XCTAssertEqual(folder.value as? String, "2 pages")
+        carry(page, to: folder)
+        XCTAssertTrue(page.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(folder.value as? String, "3 pages")
+        XCTAssertTrue(waiting.waitForNonExistence(timeout: 10), "written into the chain")
 
-        // A folder that is deleted leaves what it held pinned.
-        app.staticTexts["Later"].firstMatch.press(forDuration: 1.2)
+        // The folder's sheet has it. Held there, its menu moves it out again.
+        folder.tap()
+        let inside = app.inFolder("Magnetite")
+        XCTAssertTrue(inside.waitForExistence(timeout: 5))
+        inside.press(forDuration: 1.2)
+        app.buttons["Move to Top Level"].tap()
+        XCTAssertTrue(inside.waitForNonExistence(timeout: 5))
+
+        // A folder inside, deleted from its own "…", leaves what it held
+        // in the folder around it.
+        app.inFolder("Later").tap()
+        XCTAssertTrue(app.inFolder("MDN Web Docs").waitForExistence(timeout: 5))
+        app.touchable("More").tap()
         app.buttons["Delete Folder"].tap()
-        XCTAssertTrue(app.staticTexts["Later"].waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["MDN Web Docs"].exists)
+        XCTAssertTrue(app.inFolder("Later").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.inFolder("MDN Web Docs").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.inFolder("Rust").exists)
+        app.closeSheet()
+        XCTAssertTrue(page.waitForExistence(timeout: 5), "back at the top")
+        XCTAssertTrue(waiting.waitForNonExistence(timeout: 10))
+
+        // Let go at a folder's left edge, a tile goes before it, not into it.
+        XCTAssertGreaterThan(page.frame.midX, folder.frame.midX)
+        let edge = folder.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5))
+        page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 1.0, thenDragTo: edge, withVelocity: .slow, thenHoldForDuration: 0.5)
+        sleep(1)
+        XCTAssertTrue(page.exists, "not inside the folder")
+        XCTAssertLessThan(page.frame.midX, folder.frame.midX)
+        XCTAssertEqual(folder.value as? String, "2 pages")
         XCTAssertTrue(waiting.waitForNonExistence(timeout: 10))
         // The phone wrote all of it itself.
         XCTAssertEqual(demo("apply"), "0", "nothing left for a desktop")
     }
 
+    func testACardHeldShowsItsMenuAndMovedTakesAnothersPlace() {
+        // More tabs than the space's page shows at once.
+        for address in ["https://example.org/", "https://example.com/", "https://example.net/",
+                        "https://www.iana.org/help/example-domains", "https://www.iana.org/"] {
+            app.open(URL(string: address)!)
+            XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 30))
+            sleep(2)
+        }
+        XCTAssertTrue(app.buttons["iana.org"].waitForExistence(timeout: 30))
+        // Over a page, the sidebar comes up at the open tabs, the newest first.
+        app.buttons["Tabs"].tap()
+        let (one, other) = (app.card("Internet Assigned"), app.card("Example Domains"))
+        XCTAssertTrue(one.waitForExistence(timeout: 5))
+        XCTAssertTrue(one.isHittable && other.isHittable)
+        let up = app.buttons["list.up"]
+        XCTAssertTrue(up.waitForExistence(timeout: 5), "at the open tabs")
+
+        // Carried onto the card beside it, a card takes its place.
+        let before = (one.frame.midX, other.frame.midX)
+        carry(one, to: other)
+        XCTAssertEqual(one.frame.midX, before.1, accuracy: 4)
+        XCTAssertEqual(other.frame.midX, before.0, accuracy: 4)
+
+        // Held and let go, it shows what can be done with it.
+        one.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Duplicate Tab"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Pin in “Home”"].exists)
+        app.touchable("Close Tab").tap()
+        XCTAssertTrue(one.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(other.exists)
+
+        // Up to what is pinned, and down again by a swipe that begins on a
+        // card: it scrolls the list, as one that begins anywhere else.
+        app.showPinned()
+        XCTAssertTrue(app.pinned("Reading").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.pinned("Reading").isHittable)
+        let start = other.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        start.press(forDuration: 0.02, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -300)),
+                    withVelocity: .fast, thenHoldForDuration: 0)
+        sleep(1)
+        XCTAssertFalse(app.pinned("Reading").exists && app.pinned("Reading").isHittable, "scrolled away")
+    }
+
     func testTheSettingsSortPinnedTabsAndTidyTabsAndWebsiteData() {
         // A pinned page that went elsewhere offers the way back.
-        app.staticTexts["Rust"].firstMatch.tap()
+        app.pinned("Reading").tap()
+        app.inFolder("Rust").tap()
         XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 15))
         app.buttons["address"].tap()
         app.textFields["Search or enter address"].typeText("\(server)/demo/ads\n")
         XCTAssertTrue(app.webViews.staticTexts["Content blocking"].waitForExistence(timeout: 30))
         app.buttons["More"].tap()
-        app.collectionViews.buttons["Back to “Rust”"].tap()
+        app.buttons["Back to “Rust”"].tap()
         XCTAssertTrue(app.webViews.staticTexts["Content blocking"].waitForNonExistence(timeout: 30))
         app.buttons["Tabs"].tap()
 
@@ -103,21 +154,17 @@ final class OrganizingTests: XCTestCase {
         app.navigationBars.buttons.firstMatch.tap()
         app.navigationBars.buttons.firstMatch.tap()
         app.buttons["settings.done"].tap()
-        // The folder made in the settings is in the sidebar.
-        XCTAssertTrue(app.staticTexts["Tools"].waitForExistence(timeout: 5))
+        // The folder made in the settings is a tile of the space's page.
+        app.showPinned()
+        XCTAssertTrue(app.pinned("Tools").waitForExistence(timeout: 5))
     }
 
-    /// The middle of the first text `text` on screen.
-    private func middle(_ text: String) -> CGPoint {
-        let frame = app.staticTexts[text].firstMatch.frame
-        return CGPoint(x: frame.midX, y: frame.midY)
-    }
-
-    /// Hold the row of `text`, move it over the row of `target`, let go.
-    private func carry(_ text: String, to target: String) {
-        let from = app.staticTexts[text].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let to = app.staticTexts[target].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        from.press(forDuration: 1.0, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.5)
+    /// Hold `item`, move it over `target`, let go.
+    private func carry(_ item: XCUIElement, to target: XCUIElement) {
+        let middle = CGVector(dx: 0.5, dy: 0.5)
+        item.coordinate(withNormalizedOffset: middle)
+            .press(forDuration: 1.0, thenDragTo: target.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)),
+                   withVelocity: .slow, thenHoldForDuration: 0.5)
         sleep(1)
     }
 

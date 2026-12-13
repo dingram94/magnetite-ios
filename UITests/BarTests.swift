@@ -1,7 +1,8 @@
 import XCTest
 
-/// The bar of a phone: the swipe along it, what its buttons offer when held,
-/// and the site's menu. Needs no sync chain, only the web.
+/// The bar of a phone: the swipe along it, the sheet of the tab behind
+/// "…", the sheet of the site at the start of the address, and what the
+/// address and Back offer when held. Needs no sync chain, only the web.
 final class BarTests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -44,30 +45,32 @@ final class BarTests: XCTestCase {
         XCTAssertEqual(app.buttons["Tabs"].value as? String, "\(before + 1)")
     }
 
-    /// The button for the tabs, held, opens a new tab and closes the one in
-    /// front.
-    func testTheTabsButtonHeldOpensAndClosesTabs() {
+    /// The tab's sheet opens a new tab and closes the one in front.
+    func testTheTabsSheetOpensAndClosesTabs() {
         open("https://example.org/", shows: "example.org")
         let before = Int(app.buttons["Tabs"].value as? String ?? "") ?? 0
 
-        app.buttons["Tabs"].press(forDuration: 1)
-        XCTAssertTrue(app.collectionViews.buttons["New Private Tab"].waitForExistence(timeout: 5))
-        // The row nearest the bar: it lies over the bar's own buttons.
-        app.collectionViews.buttons["New Tab"].tap()
+        app.buttons["More"].tap()
+        // What is done most, as tiles.
+        XCTAssertTrue(app.buttons["Share"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Copy Link"].exists)
+        XCTAssertTrue(app.buttons["New Private Tab"].firstMatch.exists)
+        app.touchable("New Tab").tap()
         XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 5))
         app.typeText("iana.org\n")
         XCTAssertTrue(app.buttons["iana.org"].waitForExistence(timeout: 30))
         XCTAssertEqual(app.buttons["Tabs"].value as? String, "\(before + 1)")
 
-        app.buttons["Tabs"].press(forDuration: 1)
-        app.collectionViews.buttons["Close Tab"].tap()
-        // No tab in front: the start page, which lists the one left open.
+        app.buttons["More"].tap()
+        app.touchable("Close Tab").tap()
+        // No tab in front: the start page, with the card of the one left open.
         XCTAssertTrue(app.staticTexts["Open here"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Tabs"].exists)
+        XCTAssertTrue(app.card("Example Domain").waitForExistence(timeout: 5))
     }
 
-    /// The address, held, offers to copy it; the page's menu opens a new tab.
-    func testTheAddressHeldAndThePagesMenu() {
+    /// The address, held, offers to copy it; a tap starts typing.
+    func testTheAddressHeldOffersToCopyIt() {
         open("https://example.org/", shows: "example.org")
 
         app.buttons["address"].press(forDuration: 1)
@@ -79,12 +82,6 @@ final class BarTests: XCTestCase {
         app.buttons["address"].tap()
         XCTAssertEqual(app.textFields["Search or enter address"].value as? String, "https://example.org/")
         cancel()
-
-        app.buttons["More"].tap()
-        XCTAssertTrue(app.collectionViews.buttons["Share"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.collectionViews.buttons["Close Tab"].exists)
-        app.collectionViews.buttons["New Tab"].tap()
-        XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 5))
     }
 
     /// Back, held, lists the pages the tab came from, to go to one of them.
@@ -108,27 +105,33 @@ final class BarTests: XCTestCase {
         XCTAssertTrue(app.buttons["Forward"].firstMatch.waitForExistence(timeout: 5))
     }
 
-    /// The site's menu, at the start of the address, changes the text size
-    /// step by step and stays open meanwhile.
-    func testTheSitesMenuChangesTheTextSize() {
+    /// The site's sheet, at the start of the address, changes the text size
+    /// step by step and stays up meanwhile; asking for the desktop's pages
+    /// loads the page again and sends the sheet away.
+    func testTheSitesSheetChangesTheTextSizeAndAsksForTheDesktopSite() {
         open("https://example.org/", shows: "example.org")
 
         app.buttons["Site Settings"].tap()
-        XCTAssertTrue(app.collectionViews.buttons["Find on Page"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.collectionViews.buttons["Desktop Site"].exists)
-        app.collectionViews.buttons["Text Size: 100 %"].tap()
-        let larger = app.collectionViews.buttons["Larger"]
-        XCTAssertTrue(larger.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Find on Page"].waitForExistence(timeout: 5))
+        let size = app.buttons["Actual Size"]
+        XCTAssertEqual(size.value as? String, "100 %")
+        let larger = app.buttons["Larger"]
         larger.tap()
         larger.tap()
-        XCTAssertTrue(app.collectionViews.buttons["Text Size: 120 %"].waitForExistence(timeout: 5))
-        app.collectionViews.buttons["Smaller"].tap()
-        XCTAssertTrue(app.collectionViews.buttons["Text Size: 110 %"].waitForExistence(timeout: 5))
-        // Back to the site's own size, which ends the menu.
-        app.collectionViews.buttons["Actual Size"].tap()
+        XCTAssertEqual(size.value as? String, "120 %")
+        app.buttons["Smaller"].tap()
+        XCTAssertEqual(size.value as? String, "110 %")
+        // Back to the site's own size; the sheet stays.
+        size.tap()
+        XCTAssertEqual(size.value as? String, "100 %")
+        XCTAssertTrue(larger.exists)
+
+        app.buttons["Request Desktop Site"].tap()
         XCTAssertTrue(larger.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["example.org"].waitForExistence(timeout: 30))
         app.buttons["Site Settings"].tap()
-        XCTAssertTrue(app.collectionViews.buttons["Text Size: 100 %"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Request Mobile Site"].waitForExistence(timeout: 5))
+        app.buttons["Request Mobile Site"].tap()
     }
 
     /// A new tab offers a copied web link, also one inside other text, and
@@ -139,7 +142,7 @@ final class BarTests: XCTestCase {
 
         UIPasteboard.general.string = "nothing to open here"
         app.buttons["More"].tap()
-        app.collectionViews.buttons["New Tab"].tap()
+        app.touchable("New Tab").tap()
         XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 5))
         XCTAssertFalse(offer.waitForExistence(timeout: 2))
         cancel()
@@ -153,13 +156,13 @@ final class BarTests: XCTestCase {
     }
 
     /// A tab is opened once more beside itself and moved to another space,
-    /// from the page's menu; its row, held, offers both.
+    /// from the tab's sheet; its card, held, offers both.
     func testATabIsDuplicatedAndMovedToAnotherSpace() {
         open("https://example.org/", shows: "example.org")
         let before = Int(app.buttons["Tabs"].value as? String ?? "") ?? 0
 
         app.buttons["More"].tap()
-        app.collectionViews.buttons["Duplicate Tab"].tap()
+        app.buttons["Duplicate Tab"].tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == 'Tabs' AND value == %@", "\(before + 1)"))
             .firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["example.org"].waitForExistence(timeout: 30))
@@ -167,23 +170,22 @@ final class BarTests: XCTestCase {
         // To the private space, which has no other tab: the tab stays on
         // screen, and the space in front is its new one.
         app.buttons["More"].tap()
-        app.collectionViews.buttons["Move to"].tap()
-        app.collectionViews.buttons["Private"].tap()
+        app.buttons["Move to Another Space"].tap()
+        app.buttons["Private"].firstMatch.tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == 'Tabs' AND value == '1'"))
             .firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Private, example.org"].waitForExistence(timeout: 30))
 
-        // Its row in the sheet, held.
+        // Its card in the sheet, held.
         app.buttons["Tabs"].tap()
-        let row = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Example Domain'")).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
-        row.press(forDuration: 1.2)
-        // The sidebar's own menu, beside the row: a line per space to move to.
+        let card = app.card("Example Domain")
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        card.press(forDuration: 1.2)
+        // The sidebar's own menu, beside the card: a line per space to move to.
         XCTAssertTrue(app.buttons["Move to “Home”"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Duplicate Tab"].exists)
         XCTAssertTrue(app.buttons["Copy Link"].exists)
-        // The one of the menu: a hardware keyboard's key of that name is hidden.
-        app.buttons.matching(identifier: "Close Tab").allElementsBoundByIndex.first { $0.isHittable }?.tap()
+        app.touchable("Close Tab").tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'No tabs open'")).firstMatch
             .waitForExistence(timeout: 5))
     }

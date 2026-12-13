@@ -322,42 +322,23 @@ private struct SiteLabel: View {
 }
 
 /// The way to the sidebar: the number of tabs open in the space in front,
-/// in its colour. Held, it offers a new tab and closing the one in front,
-/// or all of the space.
+/// in its colour. What it offered when held (a new tab, closing) is in the
+/// page's sheet (`PageSheet`).
 private struct TabsButton: View {
     @Environment(Browser.self) private var browser
     let action: () -> Void
 
     var body: some View {
         let count = browser.tabs(in: browser.space).count
-        // The space's colour by name: the menu's own tint is the text's.
         let colour = browser.space.tint ?? Color.accentColor
-        Menu {
-            Button("New Tab", systemImage: "plus") { browser.newTab() }
-            Button("New Private Tab", systemImage: "theatermasks") { browser.newTab(in: Browser.privateSpace) }
-            Section {
-                if let tab = browser.frontTab {
-                    Button("Close Tab", systemImage: "xmark", role: .destructive) { browser.close(tab) }
-                        .tint(.red)
-                }
-                if count > 1 {
-                    Button("Close All \(count) Tabs", systemImage: "xmark.square", role: .destructive) {
-                        browser.closeAll(in: browser.space)
-                    }
-                    .tint(.red)
-                }
-            }
-        } label: {
+        Button(action: action) {
             Text(count < 100 ? "\(count)" : "99+")
                 .font(.system(size: count < 10 ? 13 : 10, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(colour)
                 .frame(width: 22, height: 22)
                 .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(colour, lineWidth: 2))
-        } primaryAction: {
-            action()
         }
-        .menuIcons()
         .buttonStyle(BarButtonStyle())
         .glass(in: Circle())
         .accessibilityLabel("Tabs")
@@ -609,56 +590,14 @@ struct AddressField: View {
     }
 }
 
-/// What belongs to the site in front, at the start of its address: how
-/// its pages are shown (text size, the desktop's pages, with or without
-/// ads) and finding in the page.
+/// The way to what belongs to the site in front, at the start of its
+/// address: a sheet (`SiteSheet`).
 private struct SiteMenu: View {
-    @Environment(Browser.self) private var browser
     let page: WebPage
-
-    /// Whether the site's ads are blocked; `nil`: blocking is off, or the
-    /// page is no web page.
-    private var blocked: Bool? {
-        guard browser.blocker.enabled, let url = page.url, ["http", "https"].contains(url.scheme ?? "") else {
-            return nil
-        }
-        return !browser.blocker.isAllowed(url)
-    }
+    @State private var shown = false
 
     var body: some View {
-        Menu {
-            // The page's text size, in a menu of its own, which stays open
-            // while the size changes step by step.
-            Menu {
-                Button("Larger", systemImage: "textformat.size.larger") { page.zoom(by: 1) }
-                    .disabled(page.zoom >= 3)
-                    .menuActionDismissBehavior(.disabled)
-                Button("Smaller", systemImage: "textformat.size.smaller") { page.zoom(by: -1) }
-                    .disabled(page.zoom <= 0.5)
-                    .menuActionDismissBehavior(.disabled)
-                Button("Actual Size", systemImage: "arrow.counterclockwise") { page.zoomReset() }
-                    .disabled(page.zoom == 1)
-            } label: {
-                Label("Text Size: \(Int((page.zoom * 100).rounded())) %", systemImage: "textformat.size")
-            }
-            // Buttons that say what they do, not toggles: one toggle sets
-            // every row in by a column for its check mark.
-            Section {
-                Button(page.desktopSite ? "Mobile Site" : "Desktop Site",
-                       systemImage: page.desktopSite ? "iphone" : "desktopcomputer") {
-                    page.desktopSite.toggle()
-                }
-                if let blocked, let url = page.url {
-                    // For the whole site, in every tab; the page loads again.
-                    Button(blocked ? "Allow Ads Here" : "Block Ads Here",
-                           systemImage: blocked ? "shield.slash" : "shield") {
-                        browser.blocker.allow(Address.site(of: url), blocked)
-                        page.reload()
-                    }
-                }
-            }
-            Button("Find on Page", systemImage: "doc.text.magnifyingglass") { page.findOnPage() }
-        } label: {
+        Button { shown = true } label: {
             // Sliders, for settings: a shield or a lock here would read as
             // the state of the connection.
             Label("Site Settings", systemImage: "slider.horizontal.3")
@@ -667,92 +606,33 @@ private struct SiteMenu: View {
                 .frame(width: 28, height: 44)
                 .contentShape(.rect)
         }
-        .menuIcons()
         .buttonStyle(.plain)
+        .sheet(isPresented: $shown) { SiteSheet(page: page) }
     }
 }
 
-/// What can be done with the tab in front: a new one beside it, sharing
-/// its page, keeping the page in the chain, closing it. What belongs to
-/// the site is in `SiteMenu`; with both in one menu, a phone would not show
-/// it whole (some 500 points; a longer one scrolls and opens at its far end).
+/// The way to what can be done with the tab in front: a sheet
+/// (`PageSheet`).
 struct PageMenu: View {
-    @Environment(Browser.self) private var browser
     let page: WebPage
+    @State private var shown = false
+    /// What the sheet asked to be done once it is gone.
+    @State private var pending: (() -> Void)?
 
     var body: some View {
-        Menu {
-            Section {
-                Button("New Tab", systemImage: "plus") { browser.newTab() }
-                Button("New Private Tab", systemImage: "theatermasks") { browser.newTab(in: Browser.privateSpace) }
-                if let tab = browser.frontTab {
-                    Button("Duplicate Tab", systemImage: "plus.square.on.square") { browser.duplicate(tab) }
+        Button("More", systemImage: "ellipsis") { shown = true }
+            .labelStyle(.iconOnly)
+            .buttonStyle(BarButtonStyle())
+            .glass(in: Circle())
+            .sheet(isPresented: $shown) {
+                pending?()
+                pending = nil
+            } content: {
+                PageSheet(page: page) { action in
+                    pending = action
+                    shown = false
                 }
             }
-            // A pinned page or favorite that went elsewhere: its own page again.
-            if let tab = browser.frontTab, let home = browser.origin(of: tab, showing: page.url),
-               let url = URL(string: home.url) {
-                Section {
-                    Button("Back to “\(home.title.isEmpty ? Address.site(of: url) : home.title)”",
-                           systemImage: "arrow.uturn.backward") { browser.load(url) }
-                }
-            }
-            if let url = page.url {
-                Section {
-                    ShareLink(item: Links.shared(url)) { Label("Share", systemImage: "square.and.arrow.up") }
-                    Button("Copy Link", systemImage: "link") { Links.copy(url) }
-                }
-            }
-            if let tab = browser.frontTab, browser.sync.joined, !browser.isPrivate(tab) {
-                Section {
-                    if let url = page.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-                       browser.sync.sidebar != nil, let space = browser.spaces.first(where: { $0.id == tab.space }) {
-                        // In the tab's space (`Sync`). A page that is pinned
-                        // or a favorite already can stop being one here.
-                        if let pin = space.pinned.lazy.compactMap(\.item.page).first(where: { $0.url == url.absoluteString }) {
-                            Button("Unpin from “\(space.title)”", systemImage: "pin.slash") {
-                                browser.change { await $0.remove(pin.id) }
-                            }
-                        } else {
-                            Button("Pin in “\(space.title)”", systemImage: "pin") {
-                                browser.change { await $0.pin(url, title: page.title, in: space) }
-                            }
-                        }
-                        if let favorite = space.favorites.first(where: { $0.url == url.absoluteString }) {
-                            Button("Remove from Favorites", systemImage: "star.slash") {
-                                browser.change { await $0.remove(favorite.id) }
-                            }
-                        } else {
-                            Button("Add to Favorites", systemImage: "star") {
-                                browser.change { await $0.addFavorite(url, title: page.title, in: space) }
-                            }
-                        }
-                        // A bookmark is saved once per space; taken out again in the library or in Settings.
-                        if !space.bookmarks.contains(where: { $0.item.page?.url == url.absoluteString }) {
-                            Button("Add to Bookmarks", systemImage: "bookmark") {
-                                browser.change { await $0.addBookmark(url, title: page.title, in: space) }
-                            }
-                        }
-                    }
-                    Button("Send to Desktop", systemImage: "laptopcomputer.and.arrow.down") {
-                        browser.sendToDesktop(tab)
-                    }
-                }
-            }
-            if let tab = browser.frontTab {
-                Section {
-                    MoveMenu(tab: tab)
-                    Button("Close Tab", systemImage: "xmark", role: .destructive) { browser.close(tab) }
-                        .tint(.red)
-                }
-            }
-        } label: {
-            Label("More", systemImage: "ellipsis")
-                .labelStyle(.iconOnly)
-        }
-        .menuIcons()
-        .buttonStyle(BarButtonStyle())
-        .glass(in: Circle())
     }
 }
 

@@ -10,6 +10,7 @@ struct RootView: View {
     @Environment(Sync.self) private var sync
     @Environment(StatusBar.self) private var statusBar
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.scenePhase) private var scenePhase
     /// Narrow: the sidebar sheet is up. Wide: the sidebar column is shown.
     @State private var sheetShown = false
     @State private var columnShown = true
@@ -28,6 +29,8 @@ struct RootView: View {
         // A swipe cut short by the other layout leaves no page aside.
         .onChange(of: width) { slide = 0 }
         .onChange(of: overDarkPage, initial: true) { statusBar.overDarkPage = overDarkPage }
+        // Before the app leaves the screen: the page as it was left.
+        .onChange(of: scenePhase) { if scenePhase == .inactive { browser.snapshot() } }
         .tint(browser.space.tint)
     }
 
@@ -39,6 +42,7 @@ struct RootView: View {
     }
 
     private var page: WebPage? { browser.frontTab.map(browser.page(for:)) }
+
 
     private var narrow: some View {
         // The tab beside the one in front, while a swipe along the bar
@@ -90,6 +94,8 @@ struct RootView: View {
                 .presentationDragIndicator(.visible)
         }
         .onChange(of: browser.front) { sheetShown = false }
+        // The sidebar comes up over the page: its card shows it as it is now.
+        .onChange(of: sheetShown) { if sheetShown { browser.snapshot() } }
     }
 
     private var wide: some View {
@@ -119,7 +125,7 @@ struct RootView: View {
                             .id(tab.id)
                             .offset(x: (tab.id == browser.front ? slide : slide + (slide < 0 ? 1 : -1)) * step)
                     }
-                }
+                        }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
                 .clipped()
             }

@@ -4,8 +4,7 @@ import XCTest
 /// server of magnetite-mobile-core on this machine
 /// (`cargo run --example demo_server`) and a fresh install of the app.
 final class JoinAndBrowseTests: XCTestCase {
-    /// The demo chain's sync code (32 zero bytes).
-    private let words = Array(repeating: "abandon", count: 23).joined(separator: " ") + " art"
+    private let server = XCUIApplication.demoServer
 
     override func setUp() {
         continueAfterFailure = false
@@ -17,41 +16,42 @@ final class JoinAndBrowseTests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
-        app.buttons["Join a Sync Chain"].tap()
-        app.buttons["Your own server"].tap()
-        let address = app.textFields["https://sync.example.org"]
-        address.tap()
-        address.typeText("http://localhost:8787")
-        let code = app.textFields["24 words"]
-        code.tap()
-        code.typeText(words)
-        app.buttons["Join"].tap()
-
-        // The chain's first space, with its favorites and pinned tree.
-        XCTAssertTrue(app.staticTexts["Wikipedia"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.staticTexts["MDN Web Docs"].exists)
+        // The chain's first space, with its favorites and what is pinned
+        // at the top of its tree: a page, and a folder.
+        app.joinDemoChain()
+        XCTAssertTrue(app.pinned("Magnetite").exists)
+        XCTAssertFalse(app.pinned("Rust").exists, "inside a folder")
         keep("1-home-space")
 
-        // A folded folder hides what is in it, at every depth.
-        app.staticTexts["Reading"].tap()
-        XCTAssertFalse(app.staticTexts["MDN Web Docs"].exists)
-        app.staticTexts["Reading"].tap()
+        // A folder shows what it holds in a sheet, and a folder inside it
+        // in the same sheet, with the way back.
+        app.pinned("Reading").tap()
+        XCTAssertTrue(app.inFolder("Rust").waitForExistence(timeout: 5))
+        app.inFolder("Later").tap()
+        XCTAssertTrue(app.inFolder("MDN Web Docs").waitForExistence(timeout: 5))
+        XCTAssertFalse(app.inFolder("Rust").exists)
+        app.buttons["Reading"].firstMatch.tap()
+        XCTAssertTrue(app.inFolder("Rust").waitForExistence(timeout: 5))
+        app.closeSheet()
+        XCTAssertTrue(app.inFolder("Rust").waitForNonExistence(timeout: 5))
 
-        app.buttons["Work"].tap()
-        XCTAssertTrue(app.staticTexts["magnetite"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["Wikipedia"].exists)
+        app.space("Work").tap()
+        XCTAssertTrue(app.pinned("magnetite").waitForExistence(timeout: 5))
+        XCTAssertFalse(app.pinned("Magnetite").isHittable)
         keep("2-work-space")
 
-        app.buttons["Home"].tap()
-        app.staticTexts["Example"].tap()
+        app.space("Home").tap()
+        app.buttons["Example"].firstMatch.tap()
         XCTAssertTrue(app.webViews.staticTexts["Learn more"].waitForExistence(timeout: 30))
         XCTAssertTrue(app.buttons["example.org"].exists)
         keep("3-page")
 
-        // The tab is listed as open here, in the space it was opened from.
+        // The tab is a card among those open here, in the space it was
+        // opened from: the sidebar comes up at the cards.
         app.buttons["Tabs"].tap()
         XCTAssertTrue(app.staticTexts["Open here"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["example.org"].exists)
+        XCTAssertTrue(app.card("Example Domain").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.card("Example Domain").isHittable)
         keep("4-sidebar-over-page")
 
         // The chain learns of the tab, a desktop takes it over, and at the
@@ -72,7 +72,7 @@ final class JoinAndBrowseTests: XCTestCase {
         keep("5-taken-over")
 
         // A site whose page was loaded here shows its icon from then on.
-        app.staticTexts["Wikipedia"].tap()
+        app.buttons["Wikipedia"].firstMatch.tap()
         XCTAssertTrue(app.buttons["en.wikipedia.org"].waitForExistence(timeout: 30))
         sleep(6)
         app.buttons["Tabs"].tap()
@@ -86,27 +86,19 @@ final class JoinAndBrowseTests: XCTestCase {
         let app = XCUIApplication()
         app.launch()
 
-        app.buttons["Join a Sync Chain"].tap()
-        app.buttons["Your own server"].tap()
-        let address = app.textFields["https://sync.example.org"]
-        address.tap()
-        address.typeText("http://localhost:8787")
-        let code = app.textFields["24 words"]
-        code.tap()
-        code.typeText(words)
-        app.buttons["Join"].tap()
-        XCTAssertTrue(app.staticTexts["Wikipedia"].waitForExistence(timeout: 15))
+        app.joinDemoChain()
         keep("ipad-1-no-tab")
 
-        app.staticTexts["Example"].tap()
+        app.buttons["Example"].firstMatch.tap()
         XCTAssertTrue(app.webViews.staticTexts["Learn more"].waitForExistence(timeout: 30))
-        // The page is open and the sidebar still there, listing it.
-        XCTAssertTrue(app.staticTexts["Wikipedia"].exists)
+        // The page is open and the sidebar still there, with its card.
+        XCTAssertTrue(app.buttons["Wikipedia"].firstMatch.exists)
         XCTAssertTrue(app.staticTexts["Open here"].exists)
+        XCTAssertTrue(app.card("Example Domain").waitForExistence(timeout: 10))
         keep("ipad-2-page")
 
         app.buttons["Sidebar"].tap()
-        XCTAssertTrue(app.staticTexts["Wikipedia"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Wikipedia"].firstMatch.waitForNonExistence(timeout: 5))
         keep("ipad-3-sidebar-hidden")
     }
 
@@ -121,7 +113,7 @@ final class JoinAndBrowseTests: XCTestCase {
 
     /// The demo server plays a desktop that takes over every listed tab.
     private func take() {
-        var request = URLRequest(url: URL(string: "http://localhost:8787/demo/take")!)
+        var request = URLRequest(url: URL(string: "\(server)/demo/take")!)
         request.httpMethod = "POST"
         let done = expectation(description: "taken")
         var count = ""
