@@ -175,13 +175,15 @@ final class BarTests: XCTestCase {
 
         // Its row in the sheet, held.
         app.buttons["Tabs"].tap()
-        let row = app.buttons.containing(NSPredicate(format: "label BEGINSWITH 'Example Domain'")).firstMatch
+        let row = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Example Domain'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
-        row.press(forDuration: 1)
-        XCTAssertTrue(app.collectionViews.buttons["Move to"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.collectionViews.buttons["Duplicate Tab"].exists)
-        XCTAssertTrue(app.collectionViews.buttons["Copy Link"].exists)
-        app.collectionViews.buttons["Close Tab"].tap()
+        row.press(forDuration: 1.2)
+        // The sidebar's own menu, beside the row: a line per space to move to.
+        XCTAssertTrue(app.buttons["Move to “Home”"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Duplicate Tab"].exists)
+        XCTAssertTrue(app.buttons["Copy Link"].exists)
+        // The one of the menu: a hardware keyboard's key of that name is hidden.
+        app.buttons.matching(identifier: "Close Tab").allElementsBoundByIndex.first { $0.isHittable }?.tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'No tabs open'")).firstMatch
             .waitForExistence(timeout: 5))
     }
